@@ -84,3 +84,31 @@ def test_minimum_phase_matches_analytic_highpass():
     m = (f > 200) & (f < 8000)
     err = np.angle(np.exp(1j * (ph[m] - np.angle(h[m]))))
     assert np.max(np.abs(np.degrees(err))) < 6
+
+
+def test_passive_crossover_refs_are_branch_prefixed():
+    w = xo.build_passive("woofer", None, 400.0, 8.0, 6.2, 0.8, 0.0)
+    m = xo.build_passive("mid", 400.0, 2400.0, 8.0, 6.5, 0.3, 1.5)
+    t = xo.build_passive("tweeter", 2400.0, None, 4.0, 3.3, 0.05, 2.0)
+    assert all(p["ref"].startswith("W-") for p in w["parts"])
+    assert all(p["ref"].startswith("M-") for p in m["parts"])
+    assert all(p["ref"].startswith("T-") for p in t["parts"])
+
+
+def test_spice_vented_equivalent_models_dual_peak_helmholtz_impedance():
+    from app.design.spice import equivalent, z_equivalent, _rounded_network
+    d = sb23()
+    e = equivalent(d, box_L=55.0, fb_hz=32.0)
+    assert "Lceb" in e and "Cport" in e and "Rport" in e
+    f = freq_axis(10, 200, 600)
+    z = np.abs(z_equivalent(e, f))
+    low_peak = float(np.max(z[(f >= 12) & (f < 30)]))
+    notch = float(np.min(z[(f >= 28) & (f <= 36)]))
+    high_peak = float(np.max(z[(f > 36) & (f <= 120)]))
+    assert low_peak > notch + 4.0 and high_peak > notch + 4.0
+
+    # _rounded_network preserves coil DCR while applying discrete BOM part values
+    br = xo.build_passive("woofer", None, 400.0, 8.0, 6.2, 0.8, 0.0)
+    rnet = _rounded_network(br["network"], br["parts"])
+    assert len(rnet) == len(br["network"])
+    assert any(pos == "series" and kind == "R" and val == 0.3 for pos, kind, val in rnet)

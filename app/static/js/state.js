@@ -3,12 +3,59 @@
 export const $ = (selector) => document.querySelector(selector);
 export const $$ = (selector) => [...document.querySelectorAll(selector)];
 
+export function cssVar(name, fallback = '') {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
+
+export function themeTokens() {
+  return {
+    bg: cssVar('--bg', '#181c23'),
+    surface: cssVar('--surface', '#20252f'),
+    well: cssVar('--well', '#14181f'),
+    ink: cssVar('--ink', '#e8edf5'),
+    ink2: cssVar('--ink-2', '#a5b1c2'),
+    ink3: cssVar('--ink-3', '#717e92'),
+    acc: cssVar('--acc', '#e59326'),
+    acc2: cssVar('--acc-2', '#4aa8f0'),
+    ok: cssVar('--ok', '#38c98a'),
+    warn: cssVar('--warn', '#ee8c3e'),
+    bad: cssVar('--bad', '#f06565'),
+    w: cssVar('--w', '#5ba4f5'),
+    m: cssVar('--m', '#38c98a'),
+    t: cssVar('--t', '#f27488'),
+    p: cssVar('--p', '#b985f5'),
+    sum: cssVar('--sum', '#f2be4c'),
+    bem: cssVar('--bem', '#34d1e2'),
+    plotGrid: cssVar('--plot-grid', 'rgba(255,255,255,0.08)'),
+    plotZero: cssVar('--plot-zero', 'rgba(255,255,255,0.16)'),
+    plotBg: cssVar('--plot-bg', 'rgba(20,24,31,0.45)'),
+    plotAnnBg: cssVar('--plot-ann-bg', 'rgba(32,37,47,0.92)'),
+    cadMdf: cssVar('--cad-mdf', '#343c4a'),
+    cadMdfDot: cssVar('--cad-mdf-dot', '#444f62'),
+    cadHatchBg: cssVar('--cad-hatch-bg', '#2a313e'),
+    cadHatchLine: cssVar('--cad-hatch-line', '#434d60'),
+    cadStroke: cssVar('--cad-stroke', '#6b7890'),
+    cadInner: cssVar('--cad-inner', '#161a22'),
+    cadWool: cssVar('--cad-wool', '#b89138'),
+    cadWoolStroke: cssVar('--cad-wool-stroke', '#d4a845'),
+    cadDim: cssVar('--cad-dim', '#9aa7ba'),
+    cadTitle: cssVar('--cad-title', '#d6deea'),
+    cadSchemWire: cssVar('--cad-schem-wire', '#d6deea'),
+    cadSchemBg: cssVar('--cad-schem-bg', '#20252f'),
+    cadPartBg: cssVar('--cad-part-bg', '#2a313e'),
+    cadIsoTop: cssVar('--cad-iso-top', '#3e4758'),
+    cadIsoSide: cssVar('--cad-iso-side', '#2e3644'),
+  };
+}
+
 export const COL = {
-  woofer: '#2563eb',
-  mid: '#16a34a',
-  tweeter: '#dc2626',
-  sum: '#0f172a',
-  port: '#9333ea',
+  get woofer() { return cssVar('--w', '#5ba4f5'); },
+  get mid() { return cssVar('--m', '#38c98a'); },
+  get tweeter() { return cssVar('--t', '#f27488'); },
+  get sum() { return cssVar('--sum', '#f2be4c'); },
+  get port() { return cssVar('--p', '#b985f5'); },
+  get bem() { return cssVar('--bem', '#34d1e2'); },
 };
 
 export const STEPS = ['space', 'design', 'build'];
@@ -57,6 +104,16 @@ export const state = {
   find: null,
   potential: null,
   chart: 'spl',
+  secChart: 'port',
+  dualScope: true,
+  pinnedRef: null,
+  solo: null,
+  mute: {},
+  wbOrder: ['cad', 'plot', 'insp'],
+  wbWidths: { cad: 31, plot: 47, insp: 22 },
+  wbCollapsed: { cad: false, plot: false, insp: false },
+  cadView: 'front',
+  theme: 'dark',
   sel: null,
   step: 'space',
   btab: 'bom',
@@ -100,6 +157,8 @@ export const actions = {
   runBem: () => {},
   openCatalogPicker: () => {},
   openDriverDetail: () => {},
+  onSelectCad: () => {},
+  onTuneFreq: () => {},
 };
 
 export const PRESETS = {
@@ -166,7 +225,7 @@ export async function api(path, body, raw = false, method) {
       throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
     }
     const out = raw ? await res.blob() : await res.json();
-    setStatus('✓ up to date');
+    setStatus('up to date');
     return out;
   } catch (err) {
     setStatus(err.message, 'err');

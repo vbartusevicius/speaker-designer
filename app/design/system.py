@@ -262,10 +262,10 @@ def _build_networks(ways: list[dict[str, Any]], xc: dict[str, Any], f: np.ndarra
                 cp = xo.protection_cap(xc["f_mt"], 1.1 * w["sim"].re_total)
                 hp_, zp_ = xo.ladder([("series", "C", cp)], w["sim"].zin, f)
                 w["H"], w["zsys"] = w["H"] * hp_, zp_
-                pt = xo._part("C1", "C", cp, "series, in the tweeter + lead", "tweeter")
+                pt = xo._part("T-C1", "C", cp, "series, in the tweeter + lead", "tweeter")
                 parts["tweeter"] = {
                     "R_design_ohm": None, "parts": [pt],
-                    "schematic": [{"pos": "series", "kind": "C", "label": f"C1 {pt['build']}", "note": "protection"}],
+                    "schematic": [{"pos": "series", "kind": "C", "label": f"T-C1 {pt['build']}", "note": "protection"}],
                     "purpose": f"DC / turn-on-thump protection; adds a gentle 6 dB/oct roll-off below ~{1 / (2 * math.pi * cp * 1.1 * w['sim'].re_total):.0f} Hz (included in the simulation).",
                 }
         else:

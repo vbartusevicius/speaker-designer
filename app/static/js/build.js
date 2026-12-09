@@ -1,6 +1,6 @@
 /* Step 3: tabbed Build & export (Shopping list, Wiring & crossover, CNC & panels, Checklist & summary). */
 import { $, $$, COL, actions, api, download, esc, eur, fmt, kv, state, store, term } from './state.js';
-import { LOGX, plotBase } from './charts.js';
+import { logX, plotBase } from './charts.js';
 import { isoSVG, partSVG, uniq, wiringSVG } from './svg.js';
 
 const WIRING_HELP = `
@@ -30,15 +30,22 @@ export function initBuild() {
   setBuildTab(state.btab || 'bom');
 }
 
-async function exportFile(kind, part) {
+async function exportFile(kind, part, extraQs = '') {
   const filenames = {
     zip: 'speaker_project.zip',
     dxf: `${part || 'panels'}.dxf`,
     cutlist: 'cutlist.csv',
     build: 'BUILD.md',
     svg: `${part || 'template'}.svg`,
+    xo_board_svg: 'crossover_plywood_1to1.svg',
+    xo_board_dxf: 'crossover_plywood.dxf',
+    xo_gerber_zip: 'crossover_universal_pcb_gerbers.zip',
+    xo_kicad_pcb: 'crossover_universal.kicad_pcb',
   };
-  const qs = part ? `?part=${encodeURIComponent(part)}` : '';
+  const partsQs = [];
+  if (part) partsQs.push(`part=${encodeURIComponent(part)}`);
+  if (extraQs) partsQs.push(extraQs);
+  const qs = partsQs.length ? `?${partsQs.join('&')}` : '';
   const blob = await api(`/api/export/${kind}${qs}`, state.design, true);
   download(blob, filenames[kind].replace(/[\/ ]/g, '_'));
 }
@@ -164,7 +171,7 @@ function renderXoBuild(r) {
   const sol = r.soldering;
   const solderMsg = sol.required
     ? `<b>Soldering required</b>: ${sol.components_incl_parallel} components, about ${sol.solder_joints_est} solder joints per speaker.`
-    : '✓ No soldering needed apart from wiring the drivers.';
+    : 'No soldering needed apart from wiring the drivers.';
 
   let html = `<h3>Complete wiring</h3><div class="schem">${wiringSVG(r)}</div>${WIRING_HELP}
     <div class="alert ${sol.required ? 'warn' : 'ok'}">${solderMsg}</div>`;
@@ -211,13 +218,28 @@ function renderXoBuild(r) {
   }
 
   if (x.mode === 'passive') {
-    html += '<div class="row-btns"><button id="b-spice">Cross-check the crossover with ngspice</button></div><div id="b-spice-out"></div>';
+    html += `
+      <div class="xo-board-studio mt" id="xo-board-studio">
+        <div class="card-head">
+          <div>
+            <h3 style="margin:0">Physical Crossover PCB &amp; Plywood Board</h3>
+            <span class="muted" style="font-size:11.5px">Auto-sized to fit inside the cabinet back wall — 1 unified board or 1 board per driver</span>
+          </div>
+          <div class="seg" id="xob-split-seg">
+            <button type="button" class="choice on" data-xob-split="single"><b>1 Board</b></button>
+            <button type="button" class="choice" data-xob-split="per_driver"><b>Per Driver</b></button>
+          </div>
+        </div>
+        <div id="xob-content" class="mt-s"><p class="hint">Generating crossover PCB &amp; plywood layouts…</p></div>
+      </div>`;
+    html += '<div class="row-btns mt"><button id="b-spice">Verify passive network with ngspice</button></div><div id="b-spice-out"></div>';
   }
   if (sol.required) {
     html += `<h3>How to build it</h3><ol>${sol.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol><p class="hint">Tools: ${sol.tools.map(esc).join(', ')}.</p>`;
   }
 
   $('#b-xo').innerHTML = html;
+  if (x.mode === 'passive') renderXoBoardStudio();
   const spiceBtn = $('#b-spice');
   if (spiceBtn) {
     spiceBtn.onclick = async () => {
@@ -228,10 +250,17 @@ function renderXoBuild(r) {
         if (!q.available) {
           $('#b-spice-out').innerHTML = `<div class="alert warn">${esc(q.reason)}</div>`;
         } else {
-          const branchDevs = Object.entries(q.branches).map(([w, b]) => `${w} ${fmt(b.max_dev_db, 3)} dB`).join(', ');
+          const branchDevs = Object.entries(q.branches)
+            .map(([w, b]) => `${w} ±${fmt(b.bom_dev_db ?? 0, 2)} dB (${b.load_model || 'RLC'})`)
+            .join(' · ');
+          const tip = (q.bom_dev_db ?? 0) > 0.5
+            ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Caused by standard E12 inductor/cap rounding (not PCB layout) — unwind a few coil turns with an LCR meter if you want &lt; 0.3 dB match.</div>'
+            : '';
           $('#b-spice-out').innerHTML = `
-            <div class="alert ${q.max_dev_db < 0.1 ? 'ok' : 'warn'}">ngspice AC analysis agrees with the internal network solver within <b>${fmt(q.max_dev_db, 3)} dB</b> (${branchDevs}).</div>
-            <button id="b-spice-dl">Download SPICE netlist (.cir, works in LTspice too)</button>`;
+            <div class="alert ${(q.bom_dev_db ?? 0) < 0.6 ? 'ok' : 'warn'}">
+              <b>ngspice AC check (buyable E12/E24 BOM parts):</b> max passband shift <b>±${fmt(q.bom_dev_db ?? 0, 2)} dB</b> (${branchDevs}).${tip}
+            </div>
+            <button id="b-spice-dl">Download SPICE netlist (.cir, E12/E24 BOM + vented/sealed load)</button>`;
           const dl = $('#b-spice-dl');
           if (dl) dl.onclick = () => download(new Blob([q.netlist], { type: 'text/plain' }), 'crossover.cir');
         }
@@ -239,9 +268,73 @@ function renderXoBuild(r) {
         $('#b-spice-out').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
       } finally {
         spiceBtn.disabled = false;
-        spiceBtn.textContent = 'Cross-check the crossover with ngspice';
+        spiceBtn.textContent = 'Verify passive network with ngspice';
       }
     };
+  }
+}
+
+async function renderXoBoardStudio(splitMode = 'auto') {
+  const host = $('#xob-content');
+  if (!host) return;
+  try {
+    const b = await api(`/api/xo/board?split=${encodeURIComponent(splitMode)}`, state.design);
+    if (!b.available) {
+      host.innerHTML = `<p class="hint">${esc(b.reason || 'Unavailable')}</p>`;
+      return;
+    }
+    const actualSplit = b.split_mode || 'single';
+    $$('#xob-split-seg button').forEach((btn) => {
+      btn.disabled = false;
+      btn.classList.toggle('on', btn.dataset.xobSplit === actualSplit);
+      btn.onclick = () => renderXoBoardStudio(btn.dataset.xobSplit);
+    });
+
+    const st = b.stats;
+    const cuTag = `<span class="tag ${st.copper_ok ? 'ok' : 'warn'}">Copper: 2 oz · ${st.bass_trace_mm}/${st.mid_trace_mm} mm (${st.bass_amp_2oz} A @ ΔT 10°C · ${st.dcr_per_100mm_mohm} mΩ/10cm)</span>`;
+    const drillTag = `<span class="tag ok">Drills: ${st.pth_count} PTH (Ø0.8 via / 1.8 lead / 2.2 term) · ${st.npth_count} NPTH (Ø4.2 M4 / 4.5 tie)</span>`;
+    const silkTag = '<span class="tag ok">Silk: pure white vector text in F_SilkS.gto</span>';
+    const wallLbl = st.mount_wall || 'back wall';
+    const fitTag = st.fits_back
+      ? `<span class="tag ok">${b.boards.length === 1 ? `1 board fits on ${wallLbl}` : `${b.boards.length} per-driver boards fit inside cabinet`}</span>`
+      : '<span class="tag warn">Single board exceeds cabinet walls — switch to Per Driver</span>';
+
+    const boardRows = b.boards.map((bd, idx) => {
+      const qs = `split=${encodeURIComponent(actualSplit)}&board_idx=${idx}`;
+      const allQs = `split=${encodeURIComponent(actualSplit)}`;
+      const gerberLabel = b.boards.length > 1 ? `Gerber ZIP (${esc(bd.name.split(' ')[0])})` : 'Gerber + Drill ZIP';
+      const titlePfx = b.boards.length > 1 ? `${esc(bd.name)} · ` : '';
+      return `
+        <div class="xob-grid${idx > 0 ? ' mt-s' : ''}">
+          <div class="xob-card">
+            <div class="xob-head">
+              <div><b>${titlePfx}Universal PCB · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">2 oz Cu · separate PTH/NPTH drills · ~€${fmt(bd.stats.est_pcb_eur, 0)} / 5 pcs</div></div>
+              <div class="row-btns" style="margin:0">
+                <button type="button" class="mini primary" data-xob-dl="xo_gerber_zip" data-xob-qs="${b.boards.length > 1 ? allQs : qs}">${b.boards.length > 1 && idx === 0 ? 'All Gerbers ZIP' : gerberLabel}</button>
+                <button type="button" class="mini" data-xob-dl="xo_kicad_pcb" data-xob-qs="${qs}">KiCad .kicad_pcb</button>
+              </div>
+            </div>
+            <div class="xob-svg">${bd.pcb_svg}</div>
+          </div>
+          <div class="xob-card">
+            <div class="xob-head">
+              <div><b>${titlePfx}1:1 Plywood / MDF · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">Point-to-point wiring · €0 fab · fits any part brand</div></div>
+              <div class="row-btns" style="margin:0">
+                <button type="button" class="mini" data-xob-dl="xo_board_svg" data-xob-qs="${qs}">1:1 SVG</button>
+                <button type="button" class="mini" data-xob-dl="xo_board_dxf" data-xob-qs="${b.boards.length > 1 && idx === 0 ? allQs : qs}">${b.boards.length > 1 && idx === 0 ? 'All CNC DXF' : 'CNC DXF'}</button>
+              </div>
+            </div>
+            <div class="xob-svg">${bd.plywood_svg}</div>
+          </div>
+        </div>`;
+    }).join('');
+
+    host.innerHTML = `<div class="xob-checks">${fitTag}${cuTag}${drillTag}${silkTag}</div>${boardRows}`;
+    $$('#xob-content [data-xob-dl]').forEach((btn) => {
+      btn.onclick = () => exportFile(btn.dataset.xobDl, null, btn.dataset.xobQs || '');
+    });
+  } catch (err) {
+    host.innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
   }
 }
 
@@ -310,7 +403,7 @@ function renderChecklist(r) {
 }
 
 function renderParts(parts) {
-  const legend = '<div class="vlegend" style="width:100%"><span><i style="background:#dc2626"></i>cut through</span><span><i style="background:#2563eb"></i>flush rebate</span><span><i style="background:#16a34a"></i>pilot hole</span><span><i style="background:#9333ea"></i>rear chamfer</span></div>';
+  const legend = '<div class="vlegend" style="width:100%"><span><i style="background:var(--bad)"></i>cut through</span><span><i style="background:var(--w)"></i>flush rebate</span><span><i style="background:var(--m)"></i>pilot hole</span><span><i style="background:var(--p)"></i>rear chamfer</span></div>';
 
   const partCards = parts.map((p) => {
     const ops = p.features.filter((f) => !['center', 'drill'].includes(f.op));
@@ -395,11 +488,11 @@ function renderOverview(r) {
       <p class="hint">Check crossover circuits with ngspice and 3D diffraction with bempp-cl.</p>
       <div class="row-btns">
         ${x.mode === 'passive' ? '<button id="ov-spice">Crossover vs ngspice</button>' : ''}
-        <button id="ov-bem">${r.bem?.used ? 'BEM: verified ✓ (run again)' : 'Baffle with BEM (2–4 min)'}</button>
+        <button id="ov-bem">${r.bem?.used ? '3D BEM verified (run again)' : 'Baffle with BEM (2–4 min)'}</button>
       </div>
       <div id="ov-verify"></div>
     </div>
-    <div class="card"><h2>Status</h2>${r.warnings.length ? r.warnings.map((w) => `<div class="alert warn">⚠ ${esc(w)}</div>`).join('') : '<div class="alert ok">✓ No problems found</div>'}</div>
+    <div class="card"><h2>Status</h2>${r.warnings.length ? r.warnings.map((w) => `<div class="alert warn">${esc(w)}</div>`).join('') : '<div class="alert ok">No problems found</div>'}</div>
   </div>`;
 
   const spiceBtn = $('#ov-spice');
@@ -424,7 +517,7 @@ function renderOverview(r) {
   Plotly.react(
     'ov-chart',
     [{ x: r.curves.f, y: r.curves.sum_smoothed, mode: 'lines', line: { color: COL.sum, width: 2.4 }, name: 'response' }],
-    { ...plotBase('dB'), showlegend: false, xaxis: { ...LOGX, range: [Math.log10(15), Math.log10(20000)] } },
+    { ...plotBase('dB'), showlegend: false, xaxis: logX([Math.log10(15), Math.log10(20000)]) },
     { responsive: true, displaylogo: false },
   );
 }
@@ -538,6 +631,6 @@ function renderSubOverview(r) {
       ['Damping', dampDesc],
     ])}</div>
     <div class="card"><h2>Where the volume goes</h2>${volumeTable(r)}</div>
-    <div class="card"><h2>Status</h2>${r.warnings.length ? r.warnings.map((x) => `<div class="alert warn">⚠ ${esc(x)}</div>`).join('') : '<div class="alert ok">✓ No problems found</div>'}</div>
+    <div class="card"><h2>Status</h2>${r.warnings.length ? r.warnings.map((x) => `<div class="alert warn">${esc(x)}</div>`).join('') : '<div class="alert ok">No problems found</div>'}</div>
   </div>`;
 }

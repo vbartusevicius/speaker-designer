@@ -11,7 +11,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .design import catalog, drivers_db, export
+from .design import catalog, drivers_db, export, xoboard
 from .design import measurements as meas
 from .design.cabinet import DEFAULT_FIT, geometry
 from .design.layout import check_layout
@@ -52,7 +52,11 @@ async def read_only_guard(request: Request, call_next):
             {"detail": "This public instance is read-only: run your own copy (docker compose up) to add drivers, fetch prices, or upload measurements."},
             status_code=403,
         )
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 
 @app.get("/", include_in_schema=False)
@@ -264,6 +268,28 @@ def _parts(design: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]
     return r, export.build_parts(r, drv)
 
 
+@app.post("/api/xo/board")
+def xo_board_preview(design: dict[str, Any] = Body(...), split: str = "auto") -> dict[str, Any]:
+    r = get_system(design).simulate(design)
+    layout = xoboard.layout_crossover_boards(r, split)
+    if not layout.get("available"):
+        return layout
+    boards_out = [
+        {
+            **b,
+            "plywood_svg": xoboard.plywood_board_svg(b, standalone=False),
+            "pcb_svg": xoboard.universal_pcb_svg(b),
+        }
+        for b in layout["boards"]
+    ]
+    return {
+        **layout,
+        "boards": boards_out,
+        "plywood_svg": boards_out[0]["plywood_svg"],
+        "pcb_svg": boards_out[0]["pcb_svg"],
+    }
+
+
 @app.post("/api/export/parts")
 def export_parts(design: dict[str, Any] = Body(...)) -> list[dict[str, Any]]:
     _, parts = _parts(design)
@@ -271,11 +297,24 @@ def export_parts(design: dict[str, Any] = Body(...)) -> list[dict[str, Any]]:
 
 
 @app.post("/api/export/{fmt}")
-def export_file(fmt: str, design: dict[str, Any] = Body(...), part: str | None = None) -> Response:
+def export_file(fmt: str, design: dict[str, Any] = Body(...), part: str | None = None, split: str = "auto", board_idx: int | None = None) -> Response:
     spec = export.EXPORTERS.get(fmt)
     if not spec:
         raise HTTPException(404, "unknown format")
     r, parts = _parts(design)
+    if fmt.startswith("xo_"):
+        layout = xoboard.layout_crossover_boards(r, split)
+        if not layout.get("available"):
+            raise HTTPException(400, layout.get("reason") or "Passive crossover board unavailable")
+        target = layout["boards"][board_idx] if (board_idx is not None and 0 <= board_idx < len(layout["boards"])) else layout
+        render_map = {
+            "xo_board_svg": lambda t: xoboard.plywood_board_svg(t, standalone=True),
+            "xo_board_dxf": xoboard.plywood_board_dxf,
+            "xo_gerber_zip": xoboard.universal_pcb_gerber_zip,
+            "xo_kicad_pcb": xoboard.universal_pcb_kicad,
+        }
+        payload = render_map[fmt](target)
+        return Response(payload, media_type=spec.media_type, headers={"Content-Disposition": f'attachment; filename="{spec.filename}"'})
     if part:
         parts = [p for p in parts if p["name"] == part]
         if not parts:

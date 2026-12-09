@@ -232,6 +232,8 @@ def test_ngspice_agrees_with_internal_network_solver():
         pytest.skip("ngspice not installed (runs in the Docker image)")
     q = c.post("/api/spice", json={"crossover": {"mode": "passive"}}).json()
     assert q["available"] and q["max_dev_db"] < 0.1 and "LCES" in q["netlist"]
+    assert "CPORT" in q["netlist"] and "bom_dev_db" in q
+    assert q["branches"]["woofer"]["load_model"] == "vented Helmholtz"
 
 
 def test_part_details_and_port_options():
@@ -281,3 +283,85 @@ def test_driver_base_search_replacements_and_price_parser(tmp_path, monkeypatch)
     assert imp.status_code == 200 and imp.json()["id"] == rep["replacements"][0]["id"]
     assert len(c.get("/api/drivers").json()) > 1000
     assert "NACS45" in open("app/data/drivers.json").read()
+
+
+def test_crossover_board_and_universal_pcb_exports():
+    import io
+    import zipfile
+
+    passive = {"crossover": {"mode": "passive"}}
+    b = c.post("/api/xo/board", json=passive).json()
+    assert b["available"] and b["board_w"] > 100 and b["board_h"] > 80
+    assert b["components"] and b["tracks"] and b["vias"] and "<svg" in b["pcb_svg"]
+    assert b["stats"]["copper_ok"] and b["stats"]["bass_amp_2oz"] >= 12.0
+    assert b["stats"]["pth_count"] > 0 and b["stats"]["npth_count"] > 0
+
+    svg_res = c.post("/api/export/xo_board_svg", json=passive)
+    assert svg_res.status_code == 200 and "mm\"" in svg_res.text and "1:1 " in svg_res.text
+
+    dxf_res = c.post("/api/export/xo_board_dxf", json=passive)
+    assert dxf_res.status_code == 200 and b"DRILL_ZIPTIE" in dxf_res.content
+
+    gerb_res = c.post("/api/export/xo_gerber_zip", json=passive)
+    assert gerb_res.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(gerb_res.content)) as zf:
+        names = set(zf.namelist())
+        assert {"F_Cu.gtl", "B_Cu.gbl", "F_Mask.gts", "B_Mask.gbs", "F_SilkS.gto", "Edge_Cuts.gm1", "Drill_PTH.xln", "Drill_NPTH.xln", "README_FAB.txt"} <= names
+        pth = zf.read("Drill_PTH.xln").decode()
+        npth = zf.read("Drill_NPTH.xln").decode()
+        silk = zf.read("F_SilkS.gto").decode()
+        assert "T1C0.800" in pth and "T2C1.800" in pth and "T3C2.200" in pth
+        assert "T1C4.200" in npth and "T2C4.500" in npth
+        assert "D11*" in silk and silk.count("D01*") > 150  # real vector silkscreen text
+
+    # Per-driver board split & multi-folder Gerber ZIP
+    pd_res = c.post("/api/xo/board?split=per_driver", json=passive).json()
+    assert pd_res["available"] and pd_res["split_mode"] == "per_driver" and len(pd_res["boards"]) == 3
+    assert pd_res["stats"]["fits_back"]
+    pd_zip = c.post("/api/export/xo_gerber_zip?split=per_driver", json=passive)
+    assert pd_zip.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(pd_zip.content)) as zf:
+        assert "woofer_board/F_Cu.gtl" in zf.namelist() and "tweeter_board/Drill_NPTH.xln" in zf.namelist()
+
+    kicad_res = c.post("/api/export/xo_kicad_pcb", json=passive)
+    assert kicad_res.status_code == 200 and "(kicad_pcb" in kicad_res.text and "(via " in kicad_res.text and "np_thru_hole" in kicad_res.text
+
+    # Per-driver board_idx export targets the specific branch board
+    kicad_mid = c.post("/api/export/xo_kicad_pcb?split=per_driver&board_idx=1", json=passive)
+    assert kicad_mid.status_code == 200 and "M-L1" in kicad_mid.text and "W-L1" not in kicad_mid.text
+
+    act = c.post("/api/xo/board", json={"crossover": {"mode": "active"}}).json()
+    assert not act["available"]
+
+
+def test_static_cache_control_and_active_prefixed_protection_cap():
+    r_idx = c.get("/")
+    assert r_idx.status_code == 200 and "no-store" in r_idx.headers.get("cache-control", "")
+    r_js = c.get("/static/js/design.js")
+    assert r_js.status_code == 200 and "no-store" in r_js.headers.get("cache-control", "")
+
+    sim = c.post("/api/simulate", json={"crossover": {"mode": "active", "tweeter_protect": True}}).json()
+    assert sim["crossover_parts"]["tweeter"]["parts"][0]["ref"] == "T-C1"
+
+
+def test_maximize_moves_centered_bookshelf_column_and_escapes_invalid_layout():
+    import copy
+    # 1. Centered 2-way bookshelf after auto-tune: coupled column shift should move tweeter & woofer together
+    book = {
+        "cabinet": {"mode": "free", "outer_w": 240, "outer_h": 390, "outer_d": 300, "wall_t": 18, "baffle_t": 18},
+        "drivers": {"woofer": {"id": "dayton-rs150-8", "count": 1}, "mid": None, "tweeter": {"id": "sb-sb26adc-c000-4"}},
+    }
+    tuned = c.post("/api/tune", json=book).json()["design"]
+    p0 = copy.deepcopy(tuned["layout"]["positions"])
+    m = c.post("/api/maximize", json=tuned).json()
+    p1 = m["design"]["layout"]["positions"]
+    assert abs(p1["tweeter"]["x"] - p0["tweeter"]["x"]) >= 4.0
+    assert abs(p1["woofer"][0]["x"] - p0["woofer"][0]["x"]) >= 4.0
+    assert m["after"]["score"] < m["before"]["score"]
+
+    # 2. Invalid overlapping start layout: maximize should escape to a valid buildable layout
+    bad = copy.deepcopy(tuned)
+    bad["layout"]["positions"]["tweeter"] = dict(bad["layout"]["positions"]["woofer"][0])
+    rescued = c.post("/api/maximize", json=bad).json()
+    chk = c.post("/api/layout/check", json={"design": rescued["design"], "port": rescued["result"]["port"]}).json()
+    assert chk["ok"], chk["errors"]

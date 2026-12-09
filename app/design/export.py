@@ -12,6 +12,8 @@ import ezdxf
 from dataclasses import dataclass
 from typing import Callable
 
+from . import xoboard
+
 LAYERS = {"OUTLINE": 7, "CUT_THROUGH": 1, "POCKET": 5, "DRILL": 3, "CENTER": 8, "TEXT": 2, "CHAMFER_REAR": 6}
 
 
@@ -22,6 +24,13 @@ class ExportSpec:
     render: Callable[[dict, list[dict]], bytes | str]
 
 
+def _require_xo_board(r: dict) -> dict:
+    board = xoboard.layout_crossover_board(r)
+    if not board.get("available"):
+        raise ValueError(board.get("reason") or "Passive crossover board unavailable")
+    return board
+
+
 def _build_exporters() -> dict[str, ExportSpec]:
     return {
         "dxf": ExportSpec("application/dxf", "panels.dxf", lambda _r, parts: dxf_bytes(parts)),
@@ -29,6 +38,10 @@ def _build_exporters() -> dict[str, ExportSpec]:
         "cutlist": ExportSpec("text/csv", "cutlist.csv", lambda _r, parts: cutlist_csv(parts)),
         "build": ExportSpec("text/markdown", "BUILD.md", lambda r, parts: build_notes(r, parts)),
         "zip": ExportSpec("application/zip", "speaker_project.zip", lambda r, parts: project_zip(r, parts)),
+        "xo_board_svg": ExportSpec("image/svg+xml", "crossover_plywood_1to1.svg", lambda r, _p: xoboard.plywood_board_svg(_require_xo_board(r), standalone=True)),
+        "xo_board_dxf": ExportSpec("application/dxf", "crossover_plywood.dxf", lambda r, _p: xoboard.plywood_board_dxf(_require_xo_board(r))),
+        "xo_gerber_zip": ExportSpec("application/zip", "crossover_universal_pcb_gerbers.zip", lambda r, _p: xoboard.universal_pcb_gerber_zip(_require_xo_board(r))),
+        "xo_kicad_pcb": ExportSpec("text/plain", "crossover_universal.kicad_pcb", lambda r, _p: xoboard.universal_pcb_kicad(_require_xo_board(r))),
     }
 
 
@@ -304,6 +317,12 @@ def project_zip(result: dict, parts: list[dict]) -> bytes:
         z.writestr("cutlist.csv", cutlist_csv(parts))
         z.writestr("BUILD.md", build_notes(result, parts))
         z.writestr("design.json", json.dumps(result["design"], indent=1))
+        xo_board = xoboard.layout_crossover_board(result)
+        if xo_board.get("available"):
+            z.writestr("crossover/plywood_board_1to1.svg", xoboard.plywood_board_svg(xo_board, standalone=True))
+            z.writestr("crossover/plywood_board.dxf", xoboard.plywood_board_dxf(xo_board))
+            z.writestr("crossover/universal_pcb_gerbers.zip", xoboard.universal_pcb_gerber_zip(xo_board))
+            z.writestr("crossover/universal_pcb.kicad_pcb", xoboard.universal_pcb_kicad(xo_board))
     return buf.getvalue()
 
 

@@ -172,7 +172,7 @@ export async function runSimulate() {
       xoAutoTimer = setTimeout(() => ensureCrossoverTuned(true), 350);
     }
   } catch (err) {
-    const box = `<div class="alert bad">⚠ ${esc(err.message)}</div>`;
+    const box = `<div class="alert bad">${esc(err.message)}</div>`;
     $('#t-alerts').innerHTML = box;
     $('#space-meaning').innerHTML = box;
   }
@@ -187,12 +187,22 @@ export function renderStep() {
   if (handler) handler(result);
 }
 
+export function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  state.theme = next;
+  document.documentElement.dataset.theme = next;
+  store.set('theme', next);
+  const btn = $('#btn-theme');
+  if (btn) btn.title = next === 'dark' ? 'Switch to Light CAD theme' : 'Switch to Dark CAD theme';
+}
+
 export async function showStep(stepName) {
   let step = STEPS.includes(stepName) ? stepName : 'space';
   if (step === 'build' && !isSub() && !state.xoManual && state.xoTunedKey !== xoSig()) {
     await ensureCrossoverTuned(true);
   }
   state.step = step;
+  document.body.classList.toggle('step-is-design', step === 'design');
   $$('.step').forEach((el) => el.classList.toggle('active', el.id === `step-${step}`));
   $$('#stepper li').forEach((li) => {
     li.classList.toggle('active', li.dataset.step === step);
@@ -203,6 +213,7 @@ export async function showStep(stepName) {
   document.scrollingElement.scrollTop = 0;
   persist();
   if (state.result) renderStep();
+  requestAnimationFrame(() => resizeCharts());
   if (step === 'design' && !isSub() && !state.xoManual && state.xoTunedKey !== xoSig()) {
     ensureCrossoverTuned(true);
   }
@@ -219,10 +230,20 @@ async function init() {
     renderStep,
   });
 
+  applyTheme(store.get('theme', 'dark'));
   initGlossary();
   new ResizeObserver(([entry]) => {
     document.documentElement.style.setProperty('--top', `${entry.target.offsetHeight}px`);
   }).observe($('header.top'));
+
+  const themeBtn = $('#btn-theme');
+  if (themeBtn) {
+    themeBtn.onclick = () => {
+      applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      if (state.result) renderStep();
+      requestAnimationFrame(() => resizeCharts());
+    };
+  }
 
   state.defaults = await api('/api/defaults');
   state.config = await api('/api/config').catch(() => ({}));

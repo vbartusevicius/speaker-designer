@@ -245,8 +245,9 @@ class _MaximizeSession:
         g = geometry(self.design["cabinet"])
         n_w = int(dv["woofer"].get("count") or 1)
         min_w = float(self.design["layout"].get("min_web_mm") or 10)
-        for st in ("column", "row", "vertical"):
-            if st == self.design["layout"].get("style"):
+        cur_style = self.design["layout"].get("style")
+        for st in ("auto", "column", "row", "vertical"):
+            if st == cur_style and self.valid(self.design):
                 continue
             if auto_layout(g, W, n_w, M, T, st, "left", min_w)["positions"]:
                 dd = copy.deepcopy(self.design)
@@ -254,7 +255,35 @@ class _MaximizeSession:
                 if self.accept(dd):
                     self.log.append(f"layout style → {st}")
 
+    def scan_coupled_column(self) -> None:
+        """Shift tweeter+mid (and full vertical driver column) together off-center & vertically
+        so edge diffraction is broken without incurring horizontal misalignment penalty."""
+        pos = self.design["layout"]["positions"]
+        groups: list[list[tuple[str, int | None]]] = []
+        all_drv: list[tuple[str, int | None]] = [("tweeter", None)]
+        if pos.get("mid"):
+            groups.append([("tweeter", None), ("mid", None)])
+            all_drv.append(("mid", None))
+        for i in range(len(pos.get("woofer", []))):
+            all_drv.append(("woofer", i))
+        groups.append(all_drv)
+
+        for grp in groups:
+            for axis, rng in (("x", range(-72, 73, 4)), ("y", range(-60, 61, 6))):
+                cands = []
+                for off in rng:
+                    if off == 0:
+                        continue
+                    dd = copy.deepcopy(self.design)
+                    for key, idx in grp:
+                        _pt(dd, key, idx)[axis] += off
+                    if self.valid(dd):
+                        cands.append(dd)
+                for dd in cands:
+                    self.accept(dd)
+
     def scan_positions(self) -> None:
+        self.scan_coupled_column()
         for _ in range(2):
             for key, idx in _items(self.design, self.best_r["port"]):
                 for axis in ("x", "y"):

@@ -199,6 +199,7 @@ def build_passive(role: str, fx_low: Optional[float], fx_high: Optional[float], 
     """Design the passive branch for one way. Returns network, buildable parts list and schematic."""
     net, parts, sch = [], [], []
     n = {"C": 0, "L": 0, "R": 0}
+    pfx = role[0].upper()
 
     def add(pos, k, val, label_ref=None, show=True):
         net.append((pos, k, val))
@@ -206,13 +207,13 @@ def build_passive(role: str, fx_low: Optional[float], fx_high: Optional[float], 
             return
         if k == "RC":
             n["R"] += 1; n["C"] += 1
-            pr = _part(f"R{n['R']}", "R", val[0], "Zobel, across driver", role)
-            pc = _part(f"C{n['C']}", "C", val[1], "Zobel, across driver", role)
+            pr = _part(f"{pfx}-R{n['R']}", "R", val[0], "Zobel, across driver", role)
+            pc = _part(f"{pfx}-C{n['C']}", "C", val[1], "Zobel, across driver", role)
             parts.extend([pr, pc])
             sch.append({"pos": pos, "kind": "RC", "label": f"{pr['ref']} {pr['build']} + {pc['ref']} {pc['build']}", "note": "Zobel"})
             return
         n[k] += 1
-        pt = _part(f"{k}{n[k]}", k, val, pos, role)
+        pt = _part(f"{pfx}-{k}{n[k]}", k, val, pos, role)
         parts.append(pt)
         sch.append({"pos": pos, "kind": k, "label": f"{pt['ref']} {pt['build']}"})
 

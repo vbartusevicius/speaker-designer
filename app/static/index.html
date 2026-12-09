@@ -1,27 +1,51 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Speaker Designer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/style.css?v=16">
+<link rel="stylesheet" href="/static/style.css?v=30">
 <script src="/vendor/plotly.min.js"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand">Speaker Designer</div>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="8" r="2"/><circle cx="12" cy="15.5" r="3.5"/></svg>
+    </span>
+    <span>Speaker Designer</span>
+  </div>
   <ol class="stepper" id="stepper">
     <li data-step="space"><b>1</b><span>Start<em>space or drivers</em></span></li>
-    <li data-step="design"><b>2</b><span>Design<em>drivers, layout &amp; sound</em></span></li>
-    <li data-step="build"><b>3</b><span>Build<em>parts, wiring &amp; CNC</em></span></li>
+    <li data-step="design"><b>2</b><span>Design<em>CAD &amp; acoustics</em></span></li>
+    <li data-step="build"><b>3</b><span>Build<em>BOM, wiring &amp; CNC</em></span></li>
   </ol>
   <div class="top-actions">
-    <button class="ghost" id="btn-db" title="Browse drivers, upload FRD/ZMA measurements, or add custom drivers">Drivers</button>
-    <button class="ghost" id="btn-save" title="Download project as JSON">Save</button>
-    <label class="ghost filebtn" title="Open a saved project">Open<input id="btn-load" type="file" accept=".json"></label>
-    <button class="ghost" id="btn-reset" title="Start over with defaults">Reset</button>
-    <button class="ghost" id="btn-help" title="Help &amp; glossary">?</button>
+    <button class="ghost icon-btn" id="btn-db" title="Browse drivers, upload FRD/ZMA measurements, or add custom drivers">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>Drivers</span>
+    </button>
+    <button class="ghost icon-btn" id="btn-save" title="Download project as JSON">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+      <span>Save</span>
+    </button>
+    <label class="ghost filebtn icon-btn" title="Open a saved project">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>Open</span>
+      <input id="btn-load" type="file" accept=".json">
+    </label>
+    <button class="ghost icon-btn" id="btn-reset" title="Start over with defaults">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      <span>Reset</span>
+    </button>
+    <button class="ghost icon-btn" id="btn-theme" title="Switch Dark / Light CAD theme" aria-label="Switch theme">
+      <svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.05" y2="7.05"/><line x1="16.95" y1="16.95" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.05" y2="16.95"/><line x1="16.95" y1="7.05" x2="19.07" y2="4.93"/></svg>
+      <svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+    <button class="ghost icon-btn" id="btn-help" title="Help &amp; glossary" aria-label="Help">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </button>
     <span id="status" class="status">loading…</span>
   </div>
 </header>
@@ -34,9 +58,12 @@
   <div class="step-head row-head">
     <div>
       <h1>What are you building?</h1>
-      <p>Pick a starting template or enter your own dimensions.</p>
+      <p>Pick a starting template or enter your own cabinet dimensions.</p>
     </div>
-    <button class="primary" data-goto="design">Next: Design →</button>
+    <button class="primary icon-btn" data-goto="design">
+      <span>Open CAD Workbench</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+    </button>
   </div>
 
   <div class="preset-row" id="mode-choice">
@@ -70,13 +97,13 @@
     </div>
     <div class="row-btns">
       <button class="primary" id="ds-go">Design the enclosure</button>
-      <button class="ghost inline" id="ds-open" hidden data-goto="design">Open in Design →</button>
+      <button class="ghost inline" id="ds-open" hidden data-goto="design">Open in CAD Workbench</button>
       <span id="ds-out" class="muted"></span>
     </div>
   </div>
 
   <div class="space-grid">
-    <div class="card">
+    <div class="card cad-surface">
       <h2>Cabinet dimensions <span class="muted">mm</span></h2>
       <div class="fit-only">
         <div class="grid3">
@@ -120,178 +147,310 @@
       <div id="space-meaning"><p class="muted">Calculating…</p></div>
     </div>
   </div>
-  <div class="step-nav"><span></span><button class="primary" data-goto="design">Next: Design →</button></div>
+  <div class="step-nav"><span></span><button class="primary icon-btn" data-goto="design"><span>Next: CAD Workbench</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button></div>
 </section>
 
-<!-- ============================== 2 DESIGN (workspace) ============================== -->
-<section class="step wide" id="step-design">
-  <!-- TOP: choices bar (full-width center top) -->
-  <div class="card top-choices">
-    <div class="active-drv-row fr-only">
-      <div id="active-drivers" class="active-drivers"></div>
-      <button type="button" class="drv-sets-btn" id="btn-pick-drivers">
-        <span>Recommended sets</span>
-        <span id="rank-status" class="muted"></span>
-      </button>
-    </div>
-    <div class="choices-bar fr-only">
-      <div class="cb-item cb-bud">
-        <span class="cb-lbl">Budget (pair)</span>
-        <div class="budget"><input type="range" id="g-budget-r" min="200" max="2000" step="25"><input type="number" id="g-budget" step="25"><span>€</span></div>
-      </div>
-      <div class="cb-item">
-        <span class="cb-lbl">Amplifier</span>
-        <div class="seg" data-goal="amp">
-          <button class="choice" data-val="passive" data-tip="Passive crossover inside each speaker: works with any stereo amplifier (requires soldering)."><b>Stereo amp</b></button>
-          <button class="choice" data-val="active" data-tip="External DSP + 6 amp channels: cleanest sound, no crossover soldering."><b>DSP + 6 ch</b></button>
+<!-- ============================== 2 DESIGN (MOVABLE DUAL-SCOPE CAD WORKBENCH) ============================== -->
+<section class="step workbench" id="step-design">
+  <div class="wb-flex" id="wb-flex">
+    <!-- PANE 1: Dot-Grid CAD Canvas -->
+    <div class="wb-pane wb-cad" data-pane="cad">
+      <div class="collapsed-strip" data-uncollapse="cad">CAD Baffle</div>
+      <div class="pane-bar">
+        <div class="drag-handle" draggable="true" data-drag-pane="cad" title="Drag column header to reorder panes">
+          <span class="grip">⋮⋮</span><span>CAD</span>
         </div>
-      </div>
-      <div class="cb-item">
-        <span class="cb-lbl">Priority</span>
-        <div class="seg" data-goal="style">
-          <button class="choice" data-val="balanced"><b>Balanced</b></button>
-          <button class="choice" data-val="deep"><b>Deep bass</b></button>
-          <button class="choice" data-val="accurate"><b>Accuracy</b></button>
-          <button class="choice" data-val="value"><b>Value</b></button>
+        <span id="t-build-pill" class="pill"></span>
+        <div class="pane-bar-right">
+          <label class="toggle-chk compact"><input type="checkbox" id="v-clear" checked><span class="t-track"></span><span>Gaps</span></label>
+          <label class="toggle-chk compact"><input type="checkbox" id="v-bolts" checked><span class="t-track"></span><span>Screws</span></label>
+          <button class="hud-icon-btn" id="t-relayout2" title="Reset driver positions to default layout" aria-label="Reset layout">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          </button>
+          <button class="hud-icon-btn" data-collapse="cad" title="Collapse CAD column" aria-label="Collapse CAD">–</button>
         </div>
-      </div>
-      <div class="cb-item">
-        <span class="cb-lbl">Bass port</span>
-        <div class="seg" data-goal="port">
-          <button class="choice" data-val="front" data-tip="Safest next to a wall."><b>Front</b></button>
-          <button class="choice" data-val="bottom" data-tip="Needs ≥ 1 port width clear underneath."><b>Bottom</b></button>
-          <button class="choice" data-val="rear" data-tip="Needs ≥ 10 cm clear behind box."><b>Rear</b></button>
-          <button class="choice" data-val="sealed" data-tip="No port: tighter, simpler box."><b>Sealed</b></button>
-        </div>
-      </div>
-    </div>
-
-    <div class="choices-bar sub-only">
-      <div class="cb-item"><span class="cb-lbl">Subwoofer driver</span><select class="drv" data-roles="subwoofer,woofer" data-path="drivers.woofer.id"></select></div>
-      <div class="cb-item cb-sm"><span class="cb-lbl">Count</span><input type="number" min="1" max="4" data-path="drivers.woofer.count"></div>
-      <div class="cb-item cb-sm"><span class="cb-lbl">Box</span><select data-path="box.type"><option value="auto">Best</option><option value="sealed">Sealed</option><option value="vented">Vented</option></select></div>
-      <div class="cb-item cb-sm"><span class="cb-lbl">Low-pass Hz</span><input type="number" step="5" data-path="sub.lp_hz"></div>
-      <div class="cb-item"><span class="cb-lbl">Slope</span><select data-path="sub.lp_kind"><option value="LR4">24 dB/oct (LR4)</option><option value="LR2">12 dB/oct (LR2)</option><option value="BW2">12 dB/oct (BW2)</option></select></div>
-      <div class="cb-item cb-sm"><span class="cb-lbl">Amp W</span><input type="number" step="10" data-path="sub.amp_w" data-auto="metrics.amp_w"></div>
-      <div class="cb-item"><span class="cb-lbl">Bass port</span>
-        <div class="seg" data-goal="port">
-          <button class="choice" data-val="front"><b>Front</b></button>
-          <button class="choice" data-val="bottom"><b>Bottom</b></button>
-          <button class="choice" data-val="rear"><b>Rear</b></button>
-          <button class="choice" data-val="sealed"><b>Sealed</b></button>
-        </div>
-      </div>
-      <label class="chk"><input type="checkbox" data-path="sub.subsonic"> subsonic</label>
-      <button id="sub-back">← Back to speakers</button>
-    </div>
-
-    <details class="pro-bar">
-      <summary>Advanced tuning: box, crossover, baffle step &amp; layout rules</summary>
-      <div class="pro-grid">
-        <div class="pro-col">
-          <h4>Box &amp; port</h4>
-          <div class="grid2">
-            <label>Box type<select data-path="box.type"><option value="auto">Auto</option><option value="vented">Vented</option><option value="sealed">Sealed</option></select></label>
-            <label><span class="term" data-term="fb">Tuning fb</span> Hz<input type="number" step="0.5" data-path="box.fb" data-auto="metrics.fb_hz"></label>
-          </div>
-          <div class="grid3">
-            <label>Port shape<select data-path="box.port.shape"><option value="round">Round pipe</option><option value="slot">Slot</option></select></label>
-            <label>Ports<input type="number" min="1" max="3" data-path="box.port.count" data-auto="port.count"></label>
-            <label>Inner Ø mm<input type="number" data-path="box.port.d_mm" data-auto="port.d_mm"></label>
-          </div>
-          <label class="chk"><input type="checkbox" data-path="box.port.flared"> flared port kit</label>
-        </div>
-        <div class="pro-col fr-only">
-          <h4>Crossover</h4>
-          <div class="grid2">
-            <label><span class="term" data-term="fx">Woofer→mid</span> Hz<input type="number" step="10" data-path="crossover.f_wm" data-auto="design.crossover.f_wm"></label>
-            <label><span class="term" data-term="fx">→ tweeter</span> Hz<input type="number" step="10" data-path="crossover.f_mt" data-auto="design.crossover.f_mt"></label>
-          </div>
-          <label>Filter<select data-path="crossover.kind"><option value="">Auto</option><option value="LR4">Linkwitz-Riley 24 dB/oct</option><option value="LR2">Linkwitz-Riley 12 dB/oct</option><option value="BW2">Butterworth 12 dB/oct</option></select></label>
-          <label class="chk active-only"><input type="checkbox" data-path="crossover.tweeter_protect"> tweeter protection cap</label>
-          <button class="wide mt-s" id="t-xo-auto">↺ Reset crossover to auto</button>
-        </div>
-        <div class="pro-col fr-only">
-          <h4>Listening &amp; baffle step</h4>
-          <div class="grid2">
-            <label>Distance mm<input type="number" step="100" data-path="sim.distance_mm"></label>
-            <label>Test power W<input type="number" step="5" data-path="sim.design_power_w"></label>
-          </div>
-          <div class="grid4">
-            <label>Ext L<input type="number" data-path="sim.baffle_extend_mm.left"></label>
-            <label>R<input type="number" data-path="sim.baffle_extend_mm.right"></label>
-            <label>T<input type="number" data-path="sim.baffle_extend_mm.top"></label>
-            <label>B<input type="number" data-path="sim.baffle_extend_mm.bottom"></label>
-          </div>
-        </div>
-        <div class="pro-col">
-          <h4>Layout rules</h4>
-          <label>Style<select data-path="layout.style"><option value="auto">Auto</option><option value="column">Column</option><option value="row">Row</option><option value="vertical">Vertical</option></select></label>
-          <div class="grid2">
-            <label>Min MDF gap mm<input type="number" step="1" min="0" data-path="layout.min_web_mm"></label>
-            <label>Edge round mm<input type="number" data-path="sim.edge_radius_mm"></label>
-          </div>
-          <button id="t-relayout" class="wide mt-s">↺ Auto-layout again</button>
-        </div>
-      </div>
-    </details>
-  </div>
-
-  <!-- CENTER: stage -->
-  <div class="ws-center">
-    <div class="ws-toolbar">
-      <button class="primary fr-only" data-opt="maximize" title="Tunes layout, port and crossover together for the flattest response and clean bass.">Auto-optimize</button>
-      <button class="fr-only" data-opt="tune" title="Tunes crossover frequencies, levels, polarity and filter type without moving drivers or port.">Crossover only</button>
-      <button id="t-undo2" title="Undo the last change">↶ Undo</button>
-      <button id="t-bem" class="fr-only" title="Solve full 3D cabinet acoustics with boundary elements (bempp-cl, 2–4 min).">Verify with BEM</button>
-      <span class="spacer"></span>
-      <span id="t-xo-pill" class="pill fr-only"></span>
-      <span id="t-build-pill" class="pill"></span>
-      <button id="t-relayout2" title="Reset driver positions to default layout">↺ Reset layout</button>
-      <button class="primary" data-goto="build">Build &amp; export →</button>
-    </div>
-
-    <div id="t-optres"></div>
-    <div id="t-metrics" class="metrics four"></div>
-    <div id="t-toast"></div>
-    <div id="t-alerts"></div>
-
-    <div class="ws-stage">
-      <div class="card stage-baffle">
-        <div class="card-head">
-          <h2>Front layout <span class="muted">drag drivers · arrow keys</span></h2>
-          <div class="toggles"><label class="chk"><input type="checkbox" id="v-clear" checked> gaps</label><label class="chk"><input type="checkbox" id="v-bolts" checked> screws</label></div>
-        </div>
-        <div id="t-views" class="views"></div>
       </div>
 
-      <div class="card stage-chart">
-        <div class="charttabs" id="charttabs">
-          <button data-chart="spl" class="active">Sound</button>
-          <button data-chart="box" class="fr-only">Bass box</button>
-          <button data-chart="port">Port</button>
-          <button data-chart="maxspl">Max SPL</button>
-          <button data-chart="exc">Cone travel</button>
-          <button data-chart="imp">Impedance</button>
-          <button data-chart="gd">Group delay</button>
-          <button data-chart="diff" class="fr-only">Diffraction</button>
+      <!-- Canvas Body: Front Baffle / 3D & Sections -->
+      <div class="wb-cad-body">
+        <div class="cad-pane active" id="cad-pane-front">
+          <div id="t-views" class="views cad-views"></div>
         </div>
-        <div id="chart" class="chart"></div>
-        <details class="explain-wrap"><summary>How to read this chart</summary><div class="explain" id="chart-explain"></div></details>
+        <div class="cad-pane" id="cad-pane-sections">
+          <div id="t-sections-card" class="cad-subwrap">
+            <div class="cad-subhead"><b>3D &amp; Internal Sections</b><span class="muted">damping, mid chamber, port depth</span></div>
+            <div id="t-sections" class="cad-sections"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Canvas Switcher -->
+      <div class="hud-row hud-bot">
+        <div class="hud-pill hud-seg" id="cad-view-tabs">
+          <button type="button" class="on" data-cadview="front">Front Baffle</button>
+          <button type="button" data-cadview="sections">3D &amp; Sections</button>
+        </div>
+        <div class="hud-pill hud-hint">Click driver or port · Drag or arrow keys</div>
       </div>
     </div>
 
-    <div class="ws-lower">
-      <details class="card" id="t-port-card"><summary class="card-head"><b>Bass port details</b> <span class="muted" id="t-port-short"></span></summary>
-        <div class="row-btns mt"><button id="t-port-best">Find quietest port</button></div>
-        <div id="t-port" class="mt"></div>
-      </details>
-      <details class="card" id="t-sections-card"><summary><b>3D &amp; internal sections</b> <span class="muted">damping, mid chamber, port depth</span></summary>
-        <div id="t-sections" class="views mt"></div>
-      </details>
+    <div class="wb-splitter" data-splitter="0" draggable="false" title="Drag to resize columns · Double-click to reset"></div>
+
+    <!-- PANE 2: Maximized Dual-Scope Acoustic Analyzer -->
+    <div class="wb-pane wb-analyzer" data-pane="plot">
+      <div class="collapsed-strip" data-uncollapse="plot">Acoustics</div>
+      <div class="pane-bar wb-an-bar">
+        <div class="drag-handle" draggable="true" data-drag-pane="plot" title="Drag column header to reorder panes">
+          <span class="grip">⋮⋮</span><span>Acoustics</span>
+        </div>
+        <div id="t-metrics" class="telem-inline"></div>
+        <div class="wb-an-actions">
+          <button class="primary fr-only icon-btn mini" data-opt="maximize" title="Tunes layout, port and crossover together for the flattest response and clean bass.">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span>Optimize</span>
+          </button>
+          <button class="fr-only mini" data-opt="tune" title="Tunes crossover frequencies, levels, polarity and filter type without moving drivers or port.">XO</button>
+          <button id="t-undo2" class="icon-btn mini" title="Undo the last change">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+            <span>Undo</span>
+          </button>
+          <button id="btn-pin-ab" class="mini" title="Pin current curve as a dashed A/B reference ghost">Pin A/B</button>
+          <div class="seg compact-seg" id="scope-mode-seg" title="Toggle single full-height spectrum vs 2× Dual-Scope">
+            <button type="button" data-dual="0">1×</button>
+            <button type="button" data-dual="1" class="on">2×</button>
+          </div>
+          <button id="t-bem" class="fr-only mini" title="Solve full 3D cabinet acoustics with boundary elements (bempp-cl, 2–4 min).">BEM</button>
+          <div class="pop-wrap">
+            <button type="button" id="btn-notes" class="mini pill-btn" title="View acoustic warnings, notes and optimization details">0 notes</button>
+            <div class="pop-panel" id="notes-popover" hidden>
+              <div class="pop-head"><b>Notes &amp; Diagnostics</b><button type="button" class="mini" id="notes-close">Close</button></div>
+              <div id="t-optres"></div>
+              <div id="t-alerts"></div>
+            </div>
+          </div>
+          <button class="hud-icon-btn" id="btn-reset-cols" title="Reset column order &amp; widths" aria-label="Reset columns">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Compact Interactive Band Controls (Driver Solo/Mute/Polarity + Live Power Scrubber) -->
+      <div class="band-strip">
+        <div id="wb-band-chips" class="band-chips fr-only"></div>
+        <span id="t-xo-pill" class="pill fr-only"></span>
+        <span class="spacer"></span>
+        <label class="power-scrub" title="Scrub test power to stress-test port air speed and cone excursion live">
+          <span>Power</span>
+          <input type="range" id="wb-power-range" min="5" max="200" step="5" value="40">
+          <b id="wb-power-val" class="mono">40 W</b>
+        </label>
+        <div class="pop-wrap">
+          <button type="button" class="mini ghost" id="btn-guide" title="How to read this chart &amp; physics equations">Guide</button>
+          <div class="pop-panel pop-guide" id="guide-popover" hidden>
+            <div class="pop-head"><b>Chart Guide &amp; Physics</b><button type="button" class="mini" id="guide-close">Close</button></div>
+            <div class="explain" id="chart-explain"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Maximized Vertical Plot Workspace -->
+      <div class="wb-plot-stack">
+        <!-- Primary Plot (Always Sound in 2× mode, or active chart in 1× mode) -->
+        <div class="plot-slot primary" id="pri-plot-slot">
+          <div id="chart" class="wb-chart"></div>
+          <div id="chart-handles" class="plot-handles"></div>
+        </div>
+
+        <div class="wb-h-splitter" id="plot-h-splitter" draggable="false" title="Drag up/down to resize plots · Double-click to reset"></div>
+
+        <!-- Secondary Live Limit Scope (Active in 2× Dual-Scope mode) -->
+        <div class="plot-slot secondary" id="sec-plot-slot">
+          <div class="sec-plot-bar">
+            <div class="sec-tabs" id="sec-charttabs">
+              <button type="button" data-sec="port" class="active"><span>Port</span><b id="sec-val-port">—</b></button>
+              <button type="button" data-sec="exc"><span>Xmax</span><b id="sec-val-exc">—</b></button>
+              <button type="button" data-sec="imp"><span>Imp</span><b id="sec-val-imp">—</b></button>
+              <button type="button" data-sec="maxspl"><span>Max SPL</span><b id="sec-val-maxspl">—</b></button>
+              <button type="button" data-sec="box" class="fr-only"><span>Box F3</span><b id="sec-val-box">—</b></button>
+              <button type="button" data-sec="gd"><span>Delay</span><b id="sec-val-gd">—</b></button>
+              <button type="button" data-sec="diff" class="fr-only"><span>Diff</span><b id="sec-val-diff">—</b></button>
+            </div>
+          </div>
+          <div class="sec-chart-wrap">
+            <div id="chart2" class="wb-chart"></div>
+            <div id="chart2-handles" class="plot-handles"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Docked 1-Line Last-Change Status Bar (collapses to 0px when empty; never floats over plots!) -->
+      <div id="t-toast" class="delta-bar-host"></div>
+
+      <!-- Bottom 4 Primary + More Health Bar (only shown in 1× Single-Scope mode so 2× gets max height!) -->
+      <div class="health-bar" id="charttabs">
+        <button data-chart="spl" class="active"><span class="fs-k">Sound</span><b class="fs-v" id="fs-val-spl">—</b></button>
+        <button data-chart="port"><span class="fs-k">Port</span><b class="fs-v" id="fs-val-port">—</b></button>
+        <button data-chart="exc"><span class="fs-k">Excursion</span><b class="fs-v" id="fs-val-exc">—</b></button>
+        <button data-chart="imp"><span class="fs-k">Impedance</span><b class="fs-v" id="fs-val-imp">—</b></button>
+        <div class="h-more">
+          <button data-chart="box" class="fr-only" title="Woofer in box (half-space)">Box <span id="fs-val-box"></span></button>
+          <button data-chart="maxspl" title="Maximum SPL">Max <span id="fs-val-maxspl"></span></button>
+          <button data-chart="gd" title="Group delay">GD <span id="fs-val-gd"></span></button>
+          <button data-chart="diff" class="fr-only" title="Baffle diffraction">Diff <span id="fs-val-diff"></span></button>
+        </div>
+      </div>
     </div>
 
-    <div class="step-nav"><button data-goto="space">← Back: Start</button><button class="primary" data-goto="build">Next: Build &amp; export →</button></div>
+    <div class="wb-splitter" data-splitter="1" draggable="false" title="Drag to resize columns · Double-click to reset"></div>
+
+    <!-- PANE 3: Docked Contextual Inspector -->
+    <aside class="wb-pane wb-inspector" data-pane="insp">
+      <div class="collapsed-strip" data-uncollapse="insp">Inspector</div>
+      <div class="pane-bar">
+        <div class="drag-handle" draggable="true" data-drag-pane="insp" title="Drag column header to reorder panes">
+          <span class="grip">⋮⋮</span><span>Inspector</span>
+        </div>
+        <button class="hud-icon-btn" data-collapse="insp" title="Collapse Inspector column" aria-label="Collapse Inspector">–</button>
+      </div>
+      <div class="insp-scroll">
+        <!-- Contextual Selected Object Card (Drivers OR Port with Round/Flared/Rect Slot/Sealed + 110mm picker!) -->
+        <div id="wb-sel-card" class="ins-section" hidden></div>
+
+        <!-- Active Drivers Section -->
+        <div class="ins-section fr-only">
+          <div class="ins-head">
+            <span>Active Drivers</span>
+            <button type="button" class="drv-sets-btn" id="btn-pick-drivers">
+              <span>Recommended</span>
+              <span id="rank-status" class="muted"></span>
+            </button>
+          </div>
+          <div id="active-drivers" class="active-drivers"></div>
+        </div>
+
+        <!-- Goals & Tuning Section (Full-range) -->
+        <div class="ins-section fr-only">
+          <div class="ins-head"><span>Design Goals</span></div>
+          <div class="choices-bar fr-only">
+            <div class="cb-item cb-bud">
+              <span class="cb-lbl">Budget (pair)</span>
+              <div class="budget"><input type="range" id="g-budget-r" min="200" max="2000" step="25"><input type="number" id="g-budget" step="25"><span>€</span></div>
+            </div>
+            <div class="cb-item">
+              <span class="cb-lbl">Amplifier</span>
+              <div class="seg" data-goal="amp">
+                <button class="choice" data-val="passive" data-tip="Passive crossover inside each speaker: works with any stereo amplifier (requires soldering)."><b>Stereo amp</b></button>
+                <button class="choice" data-val="active" data-tip="External DSP + 6 amp channels: cleanest sound, no crossover soldering."><b>DSP + 6 ch</b></button>
+              </div>
+            </div>
+            <div class="cb-item">
+              <span class="cb-lbl">Priority</span>
+              <div class="seg" data-goal="style">
+                <button class="choice" data-val="balanced"><b>Balanced</b></button>
+                <button class="choice" data-val="deep"><b>Deep</b></button>
+                <button class="choice" data-val="accurate"><b>Accurate</b></button>
+                <button class="choice" data-val="value"><b>Value</b></button>
+              </div>
+            </div>
+            <div class="cb-item">
+              <span class="cb-lbl">Bass port</span>
+              <div class="seg" data-goal="port">
+                <button class="choice" data-val="front" data-tip="Safest next to a wall."><b>Front</b></button>
+                <button class="choice" data-val="bottom" data-tip="Needs ≥ 1 port width clear underneath."><b>Bottom</b></button>
+                <button class="choice" data-val="rear" data-tip="Needs ≥ 10 cm clear behind box."><b>Rear</b></button>
+                <button class="choice" data-val="sealed" data-tip="No port: tighter, simpler box."><b>Sealed</b></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subwoofer Controls (Subwoofer mode) -->
+        <div class="ins-section sub-only">
+          <div class="ins-head">
+            <span>Subwoofer</span>
+            <div style="display:flex;gap:4px">
+              <button type="button" id="sub-port-edit" class="mini">Edit Port</button>
+              <button id="sub-back" class="mini">Back</button>
+            </div>
+          </div>
+          <div class="choices-bar sub-only">
+            <div class="cb-item"><span class="cb-lbl">Subwoofer driver</span><select class="drv" data-roles="subwoofer,woofer" data-path="drivers.woofer.id"></select></div>
+            <div class="grid2">
+              <div class="cb-item"><span class="cb-lbl">Count</span><input type="number" min="1" max="4" data-path="drivers.woofer.count"></div>
+              <div class="cb-item"><span class="cb-lbl">Box</span><select data-path="box.type"><option value="auto">Best</option><option value="sealed">Sealed</option><option value="vented">Vented</option></select></div>
+            </div>
+            <div class="grid2">
+              <div class="cb-item"><span class="cb-lbl">Low-pass Hz</span><input type="number" step="5" data-path="sub.lp_hz"></div>
+              <div class="cb-item"><span class="cb-lbl">Amp W</span><input type="number" step="10" data-path="sub.amp_w" data-auto="metrics.amp_w"></div>
+            </div>
+            <div class="cb-item"><span class="cb-lbl">Slope</span><select data-path="sub.lp_kind"><option value="LR4">24 dB/oct (LR4)</option><option value="LR2">12 dB/oct (LR2)</option><option value="BW2">12 dB/oct (BW2)</option></select></div>
+            <div class="cb-item"><span class="cb-lbl">Bass port</span>
+              <div class="seg" data-goal="port">
+                <button class="choice" data-val="front"><b>Front</b></button>
+                <button class="choice" data-val="bottom"><b>Bottom</b></button>
+                <button class="choice" data-val="rear"><b>Rear</b></button>
+                <button class="choice" data-val="sealed"><b>Sealed</b></button>
+              </div>
+            </div>
+            <label class="toggle-chk"><input type="checkbox" data-path="sub.subsonic"><span class="t-track"></span><span>Subsonic filter</span></label>
+          </div>
+        </div>
+
+        <!-- Advanced Tuning Collapsible Accordion -->
+        <div class="ins-section">
+          <details class="pro-bar">
+            <summary>Advanced tuning</summary>
+            <div class="pro-grid">
+              <div class="pro-col">
+                <h4>Box &amp; port</h4>
+                <div class="grid2">
+                  <label>Box type<select data-path="box.type"><option value="auto">Auto</option><option value="vented">Vented</option><option value="sealed">Sealed</option></select></label>
+                  <label><span class="term" data-term="fb">Tuning fb</span> Hz<input type="number" step="0.5" data-path="box.fb" data-auto="metrics.fb_hz"></label>
+                </div>
+                <div class="grid3">
+                  <label>Shape<select data-path="box.port.shape"><option value="round">Round</option><option value="slot">Slot</option></select></label>
+                  <label>Ports<input type="number" min="1" max="3" data-path="box.port.count" data-auto="port.count"></label>
+                  <label>Ø mm<input type="number" data-path="box.port.d_mm" data-auto="port.d_mm"></label>
+                </div>
+                <label class="toggle-chk mt-s"><input type="checkbox" data-path="box.port.flared"><span class="t-track"></span><span>Flared port kit</span></label>
+              </div>
+              <div class="pro-col fr-only">
+                <h4>Crossover</h4>
+                <div class="grid2">
+                  <label><span class="term" data-term="fx">W → Mid</span> Hz<input type="number" step="10" data-path="crossover.f_wm" data-auto="design.crossover.f_wm"></label>
+                  <label><span class="term" data-term="fx">→ Tweeter</span> Hz<input type="number" step="10" data-path="crossover.f_mt" data-auto="design.crossover.f_mt"></label>
+                </div>
+                <label>Filter<select data-path="crossover.kind"><option value="">Auto</option><option value="LR4">Linkwitz-Riley 24 dB/oct</option><option value="LR2">Linkwitz-Riley 12 dB/oct</option><option value="BW2">Butterworth 12 dB/oct</option></select></label>
+                <label class="toggle-chk active-only mt-s"><input type="checkbox" data-path="crossover.tweeter_protect"><span class="t-track"></span><span>Tweeter protection cap</span></label>
+                <button class="wide mt-s" id="t-xo-auto">Reset crossover to auto</button>
+              </div>
+              <div class="pro-col fr-only">
+                <h4>Listening &amp; baffle step</h4>
+                <div class="grid2">
+                  <label>Distance mm<input type="number" step="100" data-path="sim.distance_mm"></label>
+                  <label>Power W<input type="number" step="5" data-path="sim.design_power_w"></label>
+                </div>
+                <div class="grid4">
+                  <label>Ext L<input type="number" data-path="sim.baffle_extend_mm.left"></label>
+                  <label>R<input type="number" data-path="sim.baffle_extend_mm.right"></label>
+                  <label>T<input type="number" data-path="sim.baffle_extend_mm.top"></label>
+                  <label>B<input type="number" data-path="sim.baffle_extend_mm.bottom"></label>
+                </div>
+              </div>
+              <div class="pro-col">
+                <h4>Layout rules</h4>
+                <label>Style<select data-path="layout.style"><option value="auto">Auto</option><option value="column">Column</option><option value="row">Row</option><option value="vertical">Vertical</option></select></label>
+                <div class="grid2">
+                  <label>Min web mm<input type="number" step="1" min="0" data-path="layout.min_web_mm"></label>
+                  <label>Edge R mm<input type="number" data-path="sim.edge_radius_mm"></label>
+                </div>
+                <button id="t-relayout" class="wide mt-s">Auto-layout again</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </aside>
   </div>
 </section>
 
@@ -303,7 +462,10 @@
       <p id="b-sub">Everything needed to buy parts, wire the crossover and cut the panels.</p>
     </div>
     <div class="row-btns">
-      <button data-dl="zip" class="primary">⬇ Download project ZIP</button>
+      <button data-dl="zip" class="primary icon-btn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Download project ZIP</span>
+      </button>
       <button class="ghost" onclick="window.print()">Print</button>
     </div>
   </div>
@@ -343,14 +505,19 @@
     <div id="ov" class="mt"></div>
   </div>
 
-  <div class="step-nav"><button data-goto="design">← Back: Design</button><span></span></div>
+  <div class="step-nav"><button data-goto="design" class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg><span>Back: CAD Workbench</span></button><span></span></div>
 </section>
 
 </main>
 </div>
 
 <aside id="drawer" class="drawer" hidden>
-  <div class="drawer-head"><b>Help &amp; Glossary</b><button class="ghost" id="drawer-close">✕</button></div>
+  <div class="drawer-head">
+    <b>Help &amp; Glossary</b>
+    <button class="ghost icon-btn" id="drawer-close" aria-label="Close">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
   <div id="help" class="help"></div>
   <h3>Glossary</h3>
   <input id="gl-q" placeholder="Search terms… (e.g. Qts, port, LR4)">
@@ -361,15 +528,17 @@
 <dialog id="drv-picker-dialog">
   <div class="dlg-head">
     <h2>Choose drivers <span id="rank-count" class="muted"></span></h2>
-    <label class="chk"><input type="checkbox" id="g-auto" checked> auto-pick best match</label>
-    <button id="drv-picker-close" class="ghost">✕</button>
+    <label class="toggle-chk"><input type="checkbox" id="g-auto" checked><span class="t-track"></span><span>Auto-pick best match</span></label>
+    <button id="drv-picker-close" class="ghost icon-btn" aria-label="Close">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
   </div>
   <div class="dlg-body">
     <div class="picker-filters">
       <label>Ways<select id="g-ways"><option value="3">3-way</option><option value="2">2-way</option><option value="any">Either</option></select></label>
       <label>Minimum quality<select id="g-tier"><option value="1">Any</option><option value="2">Budget+</option><option value="3">Good+</option><option value="4">Very good+</option><option value="5">High-end</option></select></label>
-      <label class="chk"><input type="checkbox" id="g-stock"> in stock only</label>
-      <label class="chk"><input type="checkbox" id="g-dual"> allow dual woofers</label>
+      <label class="toggle-chk"><input type="checkbox" id="g-stock"><span class="t-track"></span><span>In stock only</span></label>
+      <label class="toggle-chk"><input type="checkbox" id="g-dual"><span class="t-track"></span><span>Allow dual woofers</span></label>
     </div>
     <div id="rank-list" class="rank-grid"></div>
     <details class="adv mt"><summary>Pick drivers manually (Woofer / Midrange / Tweeter)</summary>
@@ -392,10 +561,12 @@
     </div>
     <input id="db-search" class="dlg-search" placeholder="Search model, SKU, brand (e.g. SB23, RSS265)…">
     <select id="db-role"><option value="">all types</option><option value="woofer">woofer</option><option value="midwoofer">midwoofer</option><option value="mid">mid</option><option value="tweeter">tweeter</option><option value="subwoofer">subwoofer</option></select>
-    <label class="chk" style="margin:0;white-space:nowrap"><input type="checkbox" id="db-eu"> EU shop only</label>
+    <label class="toggle-chk" style="margin:0;white-space:nowrap"><input type="checkbox" id="db-eu"><span class="t-track"></span><span>EU shop only</span></label>
     <button id="db-clear-mid" class="mini" hidden>None (2-way)</button>
     <button id="db-fetch-prices" class="rw-only" title="Fetch live EUR prices &amp; stock from EU shops (SoundImports)">Fetch EU prices</button>
-    <button id="db-close" class="ghost">✕</button>
+    <button id="db-close" class="ghost icon-btn" aria-label="Close">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
   </div>
   <div class="dlg-body">
     <div id="db-price-status"></div>
@@ -416,9 +587,14 @@
 </dialog>
 
 <dialog id="drv-detail-dialog">
-  <div class="dlg-head"><h2 id="dd-title">Driver specifications</h2><button id="dd-close" class="ghost">✕</button></div>
+  <div class="dlg-head">
+    <h2 id="dd-title">Driver specifications</h2>
+    <button id="dd-close" class="ghost icon-btn" aria-label="Close">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
   <div class="dlg-body" id="dd-body"></div>
 </dialog>
-<script type="module" src="/static/js/main.js?v=16"></script>
+<script type="module" src="/static/js/main.js?v=30"></script>
 </body>
 </html>

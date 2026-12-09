@@ -24,9 +24,10 @@ Pick a template (**Bookshelf**, **Floorstander**, **Built-in space**, **Subwoofe
 
 ![Step 1 — Start](docs/screenshots/start.png)
 
-### 2. Design — Drivers, Layout & Sound
-- **Active drivers bar:** inspect `Fs`, `Qts`, `Vas`, `Xmax`, sensitivity, impedance, cut-out, depth, EU price, and stock; click any card for full datasheet specs & `FRD`/`ZMA` upload, or click **Change** / **Replace** / **Recommended sets**.
-- **Live tuning:** drag drivers/ports on the front baffle (or nudge with arrow keys); crossover points, levels, and polarity tune automatically, while **Auto-optimize** tunes layout + port + crossover together and **Verify with BEM** runs a full 3D boundary-element check.
+### 2. Design — Interactive CAD Workbench & Dual-Scope Acoustics
+- **Movable, resizable 3-pane workbench (Dark + Low-Glare Light):** Reorder `CAD`, `Acoustics`, and `Inspector` columns via drag-and-drop, resize column widths and the `2× Dual-Scope` vertical split, or collapse any pane to a slim rail.
+- **Direct manipulation & live tuning:** Drag drivers on the front baffle (or nudge with arrow keys); drag `⇔ f_wm`, `⇔ f_mt`, and physically clamped `⇔ fb` handles directly on the frequency plots; solo/mute/invert (`S` / `M` / `Ø`) individual drivers, scrub test power (`5–200 W`), and **Pin A/B** ghost references.
+- **First-class port & driver controls:** Click any front round/slot port or the Inspector **Bass Port** card (works for Front, Bottom, Rear, or Sealed) to switch port types, pick exact diameters (`Auto / 50 / 70 / 90 / 110 / 125 mm` or custom), auto-fit inside the cabinet, or compare fitting options. **Optimize** tunes layout (including coupled off-center column shifts), port, and crossover together; **BEM** runs a 3D boundary-element check.
 
 ![Step 2 — Design](docs/screenshots/design.png)
 
@@ -36,7 +37,7 @@ Browse **1,312 drivers** (`driver-base`, CC BY 4.0) with **547+** matched to Sou
 ![Drivers Catalog & Replacements](docs/screenshots/catalog.png)
 
 ### 4. Build & Export
-Four focused tabs: **Shopping list** (pair BOM with links and totals), **Wiring & crossover** (schematic, component ratings, solder/DSP guide), **CNC & panels** (layered DXF, 1:1 SVG templates, cut list CSV), and **Checklist & summary** (3D damping view, `ngspice` / `BEM` engine checks).
+Four focused tabs: **Shopping list** (pair BOM with links and totals), **Wiring & crossover** (unified `W-L1`/`M-C1`/`T-L1` schematic, `ngspice` E12/E24 BOM + vented/sealed check, plus **Universal Multi-Pitch 2 oz Copper PCB** with separate `Drill_PTH.xln`/`Drill_NPTH.xln`, vector `F_SilkS.gto`, KiCad `.kicad_pcb`, and **1:1 Plywood SVG/DXF** in `1 Board` or `Per Driver` mode), **CNC & panels** (layered DXF, 1:1 SVG templates, cut list CSV), and **Checklist & summary** (3D damping view, verification checks).
 
 ![Step 3 — Build & Export](docs/screenshots/build.png)
 
@@ -78,7 +79,7 @@ READ_ONLY=1 docker compose up -d
 |---|---|---|
 | **Internal acoustic solver** | MIT | T/S enclosure alignments (sealed `Qtc`, `QB3`, numerical vented sweep), Helmholtz ports, first-order edge diffraction, passive/active crossovers, complex summation |
 | **bempp-cl** (`app/design/bem.py`) | MIT | On-demand 3D Burton-Miller BEM cabinet verification up to 1.2 kHz (1 job at a time per server) |
-| **ngspice** (`/api/spice`) | BSD | Passive crossover circuit cross-check & downloadable SPICE netlist |
+| **ngspice** (`/api/spice`) | BSD | Passive crossover AC verification using buyable E12/E24 BOM parts + vented Helmholtz / sealed RLC driver loads, plus downloadable `.cir` netlist |
 | **driver-base** (`app/data/drivers.json`) | CC BY 4.0 | Normalized manufacturer T/S & physical parameters |
 
 > **Limitations:** Simulations are small-signal and anechoic (in-room bass will be stronger). Driver frame dimensions flagged *"Estimated — verify before CNC"* must be checked against the manufacturer drawing before cutting.
