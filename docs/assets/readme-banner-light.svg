@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 185" width="1000" height="185" role="img" aria-label="Speaker Designer — Enclosure CAD, Dual-Scope Acoustics, Crossover PCB, and CNC">
+  <defs>
+    <pattern id="cad-dots-light" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" fill="#0f172a" fill-opacity="0.09"/>
+    </pattern>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#edf1f5"/>
+      <stop offset="100%" stop-color="#e3e8ee"/>
+    </linearGradient>
+    <linearGradient id="sum-fill-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#18202c" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#18202c" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Main Card Frame -->
+  <rect x="1.5" y="1.5" width="997" height="182" rx="14" fill="url(#bg-light)" stroke="#0f172a" stroke-opacity="0.14" stroke-width="1.5"/>
+  <rect x="2" y="2" width="996" height="181" rx="13.5" fill="url(#cad-dots-light)"/>
+
+  <!-- Left Accent Hairline -->
+  <rect x="2" y="28" width="3.5" height="129" rx="1.75" fill="#c46812"/>
+
+  <!-- Brand Mark Box -->
+  <rect x="30" y="34" width="58" height="58" rx="12" fill="#f7f9fb" stroke="#c46812" stroke-opacity="0.50" stroke-width="1.5"/>
+  <g transform="translate(41, 45) scale(1.5)" fill="none" stroke="#c46812" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="4" y="2" width="16" height="20" rx="2"/>
+    <circle cx="12" cy="8" r="2"/>
+    <circle cx="12" cy="15.5" r="3.5"/>
+  </g>
+
+  <!-- Wordmark & Tagline -->
+  <text x="106" y="64" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="35" font-weight="700" letter-spacing="-0.8" fill="#18202c">Speaker Designer</text>
+  <text x="107" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.0" fill="#4b586a">ENCLOSURE CAD · DUAL-SCOPE ACOUSTICS · PCB · CNC</text>
+
+  <!-- Compact Capability Pills -->
+  <g transform="translate(30, 118)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">
+    <rect x="0" y="0" width="174" height="28" rx="7" fill="#f7f9fb" stroke="#0f172a" stroke-opacity="0.13"/>
+    <circle cx="14" cy="14" r="3.5" fill="#1f64c2"/>
+    <text x="26" y="18" fill="#2c3748">2-Way · 3-Way · Sub</text>
+
+    <rect x="186" y="0" width="156" height="28" rx="7" fill="#f7f9fb" stroke="#0f172a" stroke-opacity="0.13"/>
+    <circle cx="200" cy="14" r="3.5" fill="#137a4e"/>
+    <text x="212" y="18" fill="#2c3748">1,312 EU Drivers</text>
+
+    <rect x="354" y="0" width="156" height="28" rx="7" fill="#f7f9fb" stroke="#0f172a" stroke-opacity="0.13"/>
+    <circle cx="368" cy="14" r="3.5" fill="#0c7c94"/>
+    <text x="380" y="18" fill="#2c3748">3D BEM + ngspice</text>
+  </g>
+
+  <!-- Right Acoustic Analyzer Motif -->
+  <g transform="translate(596, 18)">
+    <rect x="0" y="0" width="378" height="149" rx="10" fill="#f7f9fb" stroke="#0f172a" stroke-opacity="0.14" stroke-width="1"/>
+
+    <!-- Horizontal dB Grid -->
+    <g stroke="#0f172a" stroke-opacity="0.08" stroke-width="1">
+      <line x1="12" y1="42" x2="366" y2="42"/>
+      <line x1="12" y1="68" x2="366" y2="68"/>
+      <line x1="12" y1="94" x2="366" y2="94"/>
+      <line x1="12" y1="120" x2="366" y2="120"/>
+    </g>
+
+    <!-- Target +/-2 dB Band -->
+    <rect x="70" y="49" width="294" height="10" rx="2" fill="#137a4e" fill-opacity="0.12"/>
+    <line x1="70" y1="54" x2="364" y2="54" stroke="#137a4e" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 3"/>
+
+    <!-- Vertical Handle Guide Lines -->
+    <line x1="68" y1="26" x2="68" y2="136" stroke="#7439c8" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>
+    <line x1="170" y1="26" x2="170" y2="136" stroke="#c46812" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>
+    <line x1="278" y1="26" x2="278" y2="136" stroke="#c46812" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>
+
+    <!-- Individual Driver Curves (W, M, T) -->
+    <path d="M 16 134 C 34 112, 48 64, 72 56 C 102 53, 134 54, 160 60 C 180 66, 202 94, 226 134" fill="none" stroke="#1f64c2" stroke-width="1.75" stroke-opacity="0.88" stroke-linecap="round"/>
+    <path d="M 118 134 C 144 96, 160 64, 180 58 C 208 53, 244 53, 268 60 C 288 68, 306 98, 326 134" fill="none" stroke="#137a4e" stroke-width="1.75" stroke-opacity="0.88" stroke-linecap="round"/>
+    <path d="M 224 134 C 248 96, 268 64, 288 57 C 316 53, 342 54, 364 56" fill="none" stroke="#c82b47" stroke-width="1.75" stroke-opacity="0.88" stroke-linecap="round"/>
+
+    <!-- Hero Summed SPL Area & Curve -->
+    <path d="M 16 134 C 34 108, 48 60, 74 54 C 122 52, 224 53, 364 54 L 364 134 Z" fill="url(#sum-fill-light)"/>
+    <path d="M 16 134 C 34 108, 48 60, 74 54 C 122 52, 224 53, 364 54" fill="none" stroke="#18202c" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Draggable Handle Pills -->
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="700" text-anchor="middle">
+      <rect x="37" y="8" width="62" height="17" rx="8.5" fill="#7439c8"/>
+      <text x="68" y="19.5" fill="#ffffff">fb 34 Hz</text>
+
+      <rect x="137" y="8" width="66" height="17" rx="8.5" fill="#c46812"/>
+      <text x="170" y="19.5" fill="#ffffff">f_wm 272</text>
+
+      <rect x="245" y="8" width="66" height="17" rx="8.5" fill="#c46812"/>
+      <text x="278" y="19.5" fill="#ffffff">f_mt 2.1k</text>
+    </g>
+
+    <!-- Frequency Axis Labels -->
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" fill="#5b687c">
+      <text x="16" y="144">20</text>
+      <text x="72" y="144">50</text>
+      <text x="152" y="144">200</text>
+      <text x="236" y="144">1k</text>
+      <text x="312" y="144">5k</text>
+      <text x="348" y="144">20k</text>
+    </g>
+  </g>
+</svg>
