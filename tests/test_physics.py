@@ -107,8 +107,10 @@ def test_spice_vented_equivalent_models_dual_peak_helmholtz_impedance():
     high_peak = float(np.max(z[(f > 36) & (f <= 120)]))
     assert low_peak > notch + 4.0 and high_peak > notch + 4.0
 
-    # _rounded_network preserves coil DCR while applying discrete BOM part values
+    # _rounded_network preserves scaled coil DCR while applying discrete BOM part values
     br = xo.build_passive("woofer", None, 400.0, 8.0, 6.2, 0.8, 0.0)
+    expected_dcr = next(val for pos, kind, val in br["network"] if pos == "series" and kind == "R" and val < 0.85)
+    assert 0.08 <= expected_dcr <= 0.65
     rnet = _rounded_network(br["network"], br["parts"])
     assert len(rnet) == len(br["network"])
-    assert any(pos == "series" and kind == "R" and val == 0.3 for pos, kind, val in rnet)
+    assert any(pos == "series" and kind == "R" and val == expected_dcr for pos, kind, val in rnet)

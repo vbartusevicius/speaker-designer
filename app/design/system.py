@@ -14,6 +14,7 @@ from ..physics.constants import C, PORT_VELOCITY_LIMIT, PORT_VELOCITY_LIMIT_FLAR
 from ..physics.enclosure import Box, bass_metrics, freq_axis, group_delay_ms, simulate, simulate_closed
 from . import drivers_db
 from . import measurements as meas
+from . import xoboard
 from .cabinet import DEFAULT_FIT, chamber_for, damping_plan, geometry, volume_budget
 from .layout import auto_layout, chamber_collisions, clearances, place_front_ports, repair_chamber, validate_layout
 from .models import ResolvedContext
@@ -88,7 +89,7 @@ def _network_for(r: dict[str, Any]) -> dict[str, Any]:
 
 
 def _resolve_box_and_port(d: dict[str, Any], W, n: int, M, T, g, chamber, pre: dict[str, Any],
-                          warnings: list[str]) -> tuple[Box, dict | None, dict, dict, dict]:
+                          warnings: list[str], crossover_L: float = 0.0) -> tuple[Box, dict | None, dict, dict, dict]:
     net, fill, bx = pre["net_L"], g.fill, d["box"]
     btype, sealed, vent = choose_box_alignment(W, net, n, fill, bx["type"])
     if btype != "vented":
@@ -97,7 +98,7 @@ def _resolve_box_and_port(d: dict[str, Any], W, n: int, M, T, g, chamber, pre: d
 
     fb = float(bx.get("fb") or vent["fb"])
     port = design_port(W, n, g, net, fb, bx["port"], d["sim"]["design_power_w"], fill)
-    net = volume_budget(g, W, n, M, T, chamber, port["ext_volume_L"])["net_L"]
+    net = volume_budget(g, W, n, M, T, chamber, port["ext_volume_L"], crossover_L=crossover_L)["net_L"]
     if not bx.get("fb"):
         fb = optimise_vented(W, net, n, fill=fill)["fb"]
     port_cfg = {
@@ -107,7 +108,7 @@ def _resolve_box_and_port(d: dict[str, Any], W, n: int, M, T, g, chamber, pre: d
         "slot_w_mm": port.get("slot_w_mm"),
     }
     port = design_port(W, n, g, net, fb, port_cfg, d["sim"]["design_power_w"], fill)
-    vols = volume_budget(g, W, n, M, T, chamber, port["ext_volume_L"])
+    vols = volume_budget(g, W, n, M, T, chamber, port["ext_volume_L"], crossover_L=crossover_L)
     if not port["fits"]:
         warnings.append(f"Port {port['length_mm']:.0f} mm is longer than the {port['max_len_mm']:.0f} mm available "
                         f"({port['location']}): use an L-shaped/bent port, a slot, or a lower port area.")
@@ -182,9 +183,11 @@ def resolve(design: dict[str, Any]) -> ResolvedContext:
     chamber = chamber_for(g, pos, W, M, T)
     if chamber and auto_placed:
         pos, chamber = repair_chamber(g, pos, W, M, T, chamber, lay.get("style"))
-    pre = volume_budget(g, W, n, M, T, chamber)
+    mid_fc = _resolve_crossovers(d["crossover"], W, M, T, chamber, warnings, notes)
+    xo_L = xoboard.estimate_passive_volume_L(W, n, M, T, d["crossover"])
+    pre = volume_budget(g, W, n, M, T, chamber, crossover_L=xo_L)
 
-    box, port, vols, alignments, _ = _resolve_box_and_port(d, W, n, M, T, g, chamber, pre, warnings)
+    box, port, vols, alignments, _ = _resolve_box_and_port(d, W, n, M, T, g, chamber, pre, warnings, crossover_L=xo_L)
     _place_ports(g, pos, W, M, T, chamber, port, min_web, warnings)
 
     front_port = port if port and port["location"] == "front" and port["shape"] == "round" else None
@@ -204,7 +207,6 @@ def resolve(design: dict[str, Any]) -> ResolvedContext:
     if rebate_left < 8:
         warnings.append(f"Flush-mount rebates leave only {rebate_left:.1f} mm of baffle; consider a 2nd baffle layer or surface mount.")
 
-    mid_fc = _resolve_crossovers(d["crossover"], W, M, T, chamber, warnings, notes)
     return ResolvedContext(
         design=d, W=W, n=n, M=M, T=T, g=g, chamber=chamber, volumes=vols, box=box, port=port,
         alignments=alignments, mid_fc=mid_fc, clearances=clear, layout_issues=layout_issues,
@@ -419,13 +421,35 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
         "mid_chamber_fc_hz": None if ctx.mid_fc is None else round(ctx.mid_fc, 1),
         "crossover_parts_eur_each": xo_cost,
     }
-    return {"design": d, "geometry": g.to_dict(), "volumes": ctx.volumes, "chamber": ctx.chamber,
-            "damping": damping_plan(box.kind == "vented", ctx.port, bool(ctx.chamber)),
-            "clearances": ctx.clearances, "soldering": solder, "measured": measured, "_networks": networks,
-            "bem": {"used": bem_used, "stale": bool(bem) and not bem_used, "f_max": bem["freqs"][-1] if bem is not None else None,
-                    "polar": bem["pistons"] if bem is not None and bem_used else None, "freqs": bem["freqs"] if bem is not None and bem_used else None,
-                    "angles": bem.get("angles") if bem is not None and bem_used else None},
-            "port": ctx.port, "alignments": round_nested(ctx.alignments), "curves": curves, "metrics": metrics,
-            "crossover_parts": parts, "warnings": warnings, "notes": ctx.notes,
-            "drivers": {"woofer": W.to_dict(), "mid": M.to_dict() if M else None, "tweeter": T.to_dict()},
-            "layout_issues": ctx.layout_issues}
+    result: dict[str, Any] = {
+        "design": d, "geometry": g.to_dict(), "volumes": ctx.volumes, "chamber": ctx.chamber,
+        "damping": damping_plan(box.kind == "vented", ctx.port, bool(ctx.chamber)),
+        "clearances": ctx.clearances, "soldering": solder, "measured": measured, "_networks": networks,
+        "bem": {"used": bem_used, "stale": bool(bem) and not bem_used, "f_max": bem["freqs"][-1] if bem is not None else None,
+                "polar": bem["pistons"] if bem is not None and bem_used else None, "freqs": bem["freqs"] if bem is not None and bem_used else None,
+                "angles": bem.get("angles") if bem is not None and bem_used else None},
+        "port": ctx.port, "alignments": round_nested(ctx.alignments), "curves": curves, "metrics": metrics,
+        "crossover_parts": parts, "crossover_placement": None, "warnings": warnings, "notes": ctx.notes,
+        "drivers": {"woofer": W.to_dict(), "mid": M.to_dict() if M else None, "tweeter": T.to_dict()},
+        "layout_issues": ctx.layout_issues,
+    }
+    if xc["mode"] == "passive":
+        xo_layout = xoboard.layout_crossover_boards(result, "auto")
+        if xo_layout.get("available"):
+            p3d = xo_layout["placement_3d"]
+            result["crossover_placement"] = {
+                "split_mode": xo_layout["split_mode"],
+                "auto_split": xo_layout["auto_split"],
+                "all_ok": p3d["all_ok"],
+                "walls": p3d["walls"],
+                "boards": p3d["boards"],
+                "collisions": p3d["collisions"],
+                "volume_pcb_L": p3d["volume_pcb_L"],
+                "volume_ply_L": p3d["volume_ply_L"],
+                "damping_note": p3d["damping_note"],
+            }
+            result["damping"] = damping_plan(box.kind == "vented", ctx.port, bool(ctx.chamber), xo_walls=p3d["walls"])
+            if not p3d["all_ok"]:
+                for msg in p3d["collisions"]:
+                    warnings.append(f"Crossover board collision: {msg}")
+    return result

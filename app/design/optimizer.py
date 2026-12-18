@@ -241,7 +241,8 @@ def reverse(req: dict) -> dict:
                    "outer_d": dims[1] + 2 * t, "wall_t": t, "baffle_t": t, "fill": fill, "bracing_pct": 2.0}
             g = geometry(cab)
             chamber = mid_chamber(M, chamber_v, g.int_d) if chamber_v else None
-            vb = volume_budget(g, W, n, M, T, chamber, port_ext_L=0.012 * net if fb else 0)
+            xo_est = (0.55 if M else 0.22) if req.get("crossover_mode") == "passive" else 0.0
+            vb = volume_budget(g, W, n, M, T, chamber, port_ext_L=0.012 * net if fb else 0, crossover_L=xo_est)
             gross += net_target - vb["net_L"]
         design = {"cabinet": cab,
                   "drivers": {"woofer": {"id": W.id, "count": n}, "mid": {"id": M.id} if M else None, "tweeter": {"id": T.id}},

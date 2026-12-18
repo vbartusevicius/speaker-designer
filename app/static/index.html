@@ -190,7 +190,12 @@
           <button type="button" class="on" data-cadview="front">Front Baffle</button>
           <button type="button" data-cadview="sections">3D &amp; Sections</button>
         </div>
-        <div class="hud-pill hud-hint">Click driver or port · Drag or arrow keys</div>
+        <div class="hud-pill hud-zoom" id="cad-zoom" title="Zoom CAD view (Ctrl/⌘ + scroll)">
+          <button type="button" id="cad-z-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <button type="button" id="cad-z-reset" aria-label="Reset zoom" title="Reset zoom to 100%">100%</button>
+          <button type="button" id="cad-z-in" aria-label="Zoom in" title="Zoom in">+</button>
+        </div>
+        <div class="hud-pill hud-hint">Drag driver/port · Ctrl+scroll zoom</div>
       </div>
     </div>
 

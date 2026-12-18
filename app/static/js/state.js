@@ -27,6 +27,7 @@ export function themeTokens() {
     p: cssVar('--p', '#b985f5'),
     sum: cssVar('--sum', '#f2be4c'),
     bem: cssVar('--bem', '#34d1e2'),
+    xo: cssVar('--xo', '#f0a030'),
     plotGrid: cssVar('--plot-grid', 'rgba(255,255,255,0.08)'),
     plotZero: cssVar('--plot-zero', 'rgba(255,255,255,0.16)'),
     plotBg: cssVar('--plot-bg', 'rgba(20,24,31,0.45)'),
@@ -56,6 +57,7 @@ export const COL = {
   get sum() { return cssVar('--sum', '#f2be4c'); },
   get port() { return cssVar('--p', '#b985f5'); },
   get bem() { return cssVar('--bem', '#34d1e2'); },
+  get xo() { return cssVar('--xo', '#f0a030'); },
 };
 
 export const STEPS = ['space', 'design', 'build'];
@@ -113,6 +115,7 @@ export const state = {
   wbWidths: { cad: 31, plot: 47, insp: 22 },
   wbCollapsed: { cad: false, plot: false, insp: false },
   cadView: 'front',
+  cadZoom: { front: 1, sections: 1 },
   theme: 'dark',
   sel: null,
   step: 'space',
@@ -308,7 +311,7 @@ export const GLOSS = {
   MKP: ['MKP capacitor', 'Polypropylene film capacitor – the standard for crossovers (low loss, stable). Combine two in parallel to hit odd values.'],
   DCR: ['Coil resistance (DCR)', 'Resistance of an inductor\'s wire. In series with a woofer it costs sensitivity and damping – keep it low.'],
   mid_chamber: ['Mid chamber', 'A small sealed box behind the midrange so the woofer\'s pressure does not push the mid cone.'],
-  net_volume: ['Net volume', 'Air volume the woofer actually "sees": gross inside volume minus drivers, mid chamber, port tube and bracing.'],
+  net_volume: ['Net volume', 'Air volume the woofer actually "sees": gross inside volume minus drivers, mid chamber, port tube, passive crossover board & parts, and bracing.'],
 };
 
 export const term = (key, label) => `<span class="term" data-term="${key}">${label ?? key}</span>`;

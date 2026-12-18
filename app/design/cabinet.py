@@ -121,7 +121,7 @@ def mid_chamber_volume_target(mid) -> float:
 
 
 def volume_budget(g: Geometry, woofer, n_woofer: int, mid, tweeter, chamber: dict | None,
-                  port_ext_L: float = 0.0, braces_L: float | None = None) -> dict:
+                  port_ext_L: float = 0.0, braces_L: float | None = None, crossover_L: float = 0.0) -> dict:
     items = [("Gross internal", g.gross_L)]
     items.append((f"Woofer body x{n_woofer}", -woofer.displacement_L * n_woofer))
     if mid is not None:
@@ -131,6 +131,8 @@ def volume_budget(g: Geometry, woofer, n_woofer: int, mid, tweeter, chamber: dic
         items.append(("Tweeter body", -max(0.0, tweeter.displacement_L * 0.3)))
     if port_ext_L:
         items.append(("Port tube", -port_ext_L))
+    if crossover_L > 0:
+        items.append(("Crossover board & parts", -crossover_L))
     br = g.gross_L * g.bracing_pct / 100.0 if braces_L is None else braces_L
     items.append(("Bracing", -br))
     net = sum(v for _, v in items)
@@ -162,7 +164,7 @@ def chamber_for(g: Geometry, pos: dict, W, M, T) -> dict | None:
     return mid_chamber(M, mid_chamber_volume_target(M), g.int_d, (x_lo, x_hi), (y_lo, y_hi), mx_, my_)
 
 
-def damping_plan(vented: bool, port: dict | None, has_chamber: bool) -> dict:
+def damping_plan(vented: bool, port: dict | None, has_chamber: bool, xo_walls: list[str] | None = None) -> dict:
     """Where the damping goes. Lining kills standing waves between parallel walls; stuffing a sealed box
     makes it act ~15-20 % larger. Ports must stay unobstructed."""
     plan = {"material": "polyester wadding / acoustic felt, 20-25 mm (or 25-30 kg/m³ mineral-wool batts in a fabric sleeve)",
@@ -170,11 +172,17 @@ def damping_plan(vented: bool, port: dict | None, has_chamber: bool) -> dict:
             "fill_pct": 0 if vented else 50,
             "fill_note": "" if vented else "loosely fill about half the volume with polyester fibre (~10 g per litre); do not compress",
             "keep_clear_mm": round(port["d_mm"] if port and port.get("d_mm") else (port["slot_h_mm"] * 2 if port else 0)),
-            "mid_chamber": "fill loosely with polyester fibre or wool" if has_chamber else None}
+            "mid_chamber": "fill loosely with polyester fibre or wool" if has_chamber else None,
+            "xo_cutout_walls": list(xo_walls) if xo_walls else []}
     if vented:
         plan["note"] = f"line the walls only; keep {plan['keep_clear_mm']} mm clear in front of the inner port opening"
         if port and port["location"] == "bottom":
             plan["walls"] = ["back", "top", "left", "right"]
     else:
         plan["note"] = "line all walls, then loose fill"
+    if xo_walls:
+        plan["xo_note"] = (
+            f"cut out lining behind crossover board(s) on {', '.join(xo_walls)} wall; "
+            "keep polyester wadding >= 25 mm away from 10 W resistors"
+        )
     return plan

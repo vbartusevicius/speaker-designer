@@ -291,13 +291,19 @@ async function renderXoBoardStudio(splitMode = 'auto') {
     });
 
     const st = b.stats;
+    const p3d = b.placement_3d;
     const cuTag = `<span class="tag ${st.copper_ok ? 'ok' : 'warn'}">Copper: 2 oz · ${st.bass_trace_mm}/${st.mid_trace_mm} mm (${st.bass_amp_2oz} A @ ΔT 10°C · ${st.dcr_per_100mm_mohm} mΩ/10cm)</span>`;
     const drillTag = `<span class="tag ok">Drills: ${st.pth_count} PTH (Ø0.8 via / 1.8 lead / 2.2 term) · ${st.npth_count} NPTH (Ø4.2 M4 / 4.5 tie)</span>`;
-    const silkTag = '<span class="tag ok">Silk: pure white vector text in F_SilkS.gto</span>';
+    const volTag = st.volume_pcb_L != null
+      ? `<span class="tag ok">Volume: ${fmt(st.volume_pcb_L, 2)} L PCB (${fmt(st.volume_ply_L, 2)} L 9 mm ply) · max Z-stack ${fmt(st.max_stack_z_mm || st.stack_z_mm, 0)} mm</span>`
+      : '';
     const wallLbl = st.mount_wall || 'back wall';
     const fitTag = st.fits_back
-      ? `<span class="tag ok">${b.boards.length === 1 ? `1 board fits on ${wallLbl}` : `${b.boards.length} per-driver boards fit inside cabinet`}</span>`
-      : '<span class="tag warn">Single board exceeds cabinet walls — switch to Per Driver</span>';
+      ? `<span class="tag ok">${b.boards.length === 1 ? `3D verified: fits on ${wallLbl} (0 collisions)` : `3D verified: ${b.boards.length} per-driver boards fit (0 collisions)`}</span>`
+      : `<span class="tag warn">${esc((st.collisions && st.collisions[0]) || 'Board collides or exceeds cabinet walls — switch to Per Driver')}</span>`;
+    const dampBanner = p3d?.damping_note
+      ? `<p class="hint" style="margin:6px 0 8px"><b>Best placement:</b> ${b.boards.map((bd) => `${esc(bd.name)} on ${esc(bd.stats.mount_wall)} (Z ${fmt(bd.stats.stack_z_mm, 0)} mm${bd.stats.port_clearance_mm != null ? `, ${fmt(bd.stats.port_clearance_mm, 0)} mm clear of port` : ''}, ${fmt(bd.stats.magnet_dist_mm, 0)} mm from woofer magnet)`).join(' · ')}. ${esc(p3d.damping_note)}</p>`
+      : '';
 
     const boardRows = b.boards.map((bd, idx) => {
       const qs = `split=${encodeURIComponent(actualSplit)}&board_idx=${idx}`;
@@ -308,7 +314,7 @@ async function renderXoBoardStudio(splitMode = 'auto') {
         <div class="xob-grid${idx > 0 ? ' mt-s' : ''}">
           <div class="xob-card">
             <div class="xob-head">
-              <div><b>${titlePfx}Universal PCB · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">2 oz Cu · separate PTH/NPTH drills · ~€${fmt(bd.stats.est_pcb_eur, 0)} / 5 pcs</div></div>
+              <div><b>${titlePfx}Universal PCB · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">2 oz Cu · Z ${fmt(bd.stats.stack_z_mm, 0)} mm · ${esc(bd.stats.mount_wall)} · ~€${fmt(bd.stats.est_pcb_eur, 0)} / 5 pcs</div></div>
               <div class="row-btns" style="margin:0">
                 <button type="button" class="mini primary" data-xob-dl="xo_gerber_zip" data-xob-qs="${b.boards.length > 1 ? allQs : qs}">${b.boards.length > 1 && idx === 0 ? 'All Gerbers ZIP' : gerberLabel}</button>
                 <button type="button" class="mini" data-xob-dl="xo_kicad_pcb" data-xob-qs="${qs}">KiCad .kicad_pcb</button>
@@ -318,7 +324,7 @@ async function renderXoBoardStudio(splitMode = 'auto') {
           </div>
           <div class="xob-card">
             <div class="xob-head">
-              <div><b>${titlePfx}1:1 Plywood / MDF · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">Point-to-point wiring · €0 fab · fits any part brand</div></div>
+              <div><b>${titlePfx}1:1 Plywood / MDF · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">Point-to-point wiring · €0 fab · ${fmt(bd.stats.volume_ply_L, 2)} L displaced</div></div>
               <div class="row-btns" style="margin:0">
                 <button type="button" class="mini" data-xob-dl="xo_board_svg" data-xob-qs="${qs}">1:1 SVG</button>
                 <button type="button" class="mini" data-xob-dl="xo_board_dxf" data-xob-qs="${b.boards.length > 1 && idx === 0 ? allQs : qs}">${b.boards.length > 1 && idx === 0 ? 'All CNC DXF' : 'CNC DXF'}</button>
@@ -329,7 +335,7 @@ async function renderXoBoardStudio(splitMode = 'auto') {
         </div>`;
     }).join('');
 
-    host.innerHTML = `<div class="xob-checks">${fitTag}${cuTag}${drillTag}${silkTag}</div>${boardRows}`;
+    host.innerHTML = `<div class="xob-checks">${fitTag}${volTag}${cuTag}${drillTag}</div>${dampBanner}${boardRows}`;
     $$('#xob-content [data-xob-dl]').forEach((btn) => {
       btn.onclick = () => exportFile(btn.dataset.xobDl, null, btn.dataset.xobQs || '');
     });
@@ -375,7 +381,9 @@ function renderChecklist(r) {
       r.chamber ? 'Build and glue the mid chamber behind the mid; fill it loosely with wadding' : null,
       portStep,
       `Line the walls with damping${port ? ' – keep the port mouth free' : ''}`,
-      passive ? 'Solder the crossovers (step-by-step above) and mount them on the back panel' : 'Solder the tweeter protection capacitor; run one cable pair per way to the terminals',
+      passive
+        ? `Solder the crossovers (step-by-step above) and mount on ${(r.crossover_placement?.walls?.length ? r.crossover_placement.walls.join(' / ') + ' wall' : 'the back panel')} (cut out damping behind board; keep wadding ≥ 25 mm from 10 W resistors)`
+        : 'Solder the tweeter protection capacitor; run one cable pair per way to the terminals',
     ].filter(Boolean)],
     ['Close & test', [
       'Wire drivers observing the polarity shown',
@@ -454,7 +462,7 @@ function renderOverview(r) {
   }
 
   $('#ov').innerHTML = `<div class="ov-grid">
-    <div class="card"><h2>The speakers</h2><div class="view">${uniq(isoSVG(r, 420))}</div></div>
+    <div class="card"><h2>The speakers</h2><div class="view">${uniq(isoSVG(r, 420))}</div><div class="vlegend"><span><i style="background:${COL.woofer}"></i>woofer</span><span><i style="background:${COL.mid}"></i>mid</span><span><i style="background:${COL.tweeter}"></i>tweeter</span><span><i style="background:${COL.port}"></i>port</span>${r.damping?.lining_mm ? '<span><i style="background:var(--cad-wool-stroke)"></i>damping</span>' : ''}${r.crossover_placement?.boards?.length ? `<span><i style="background:${COL.xo}"></i>crossover board</span>${r.crossover_placement.all_ok ? '' : '<span><i style="background:var(--bad)"></i>collision</span>'}` : ''}</div></div>
     <div class="card"><h2>Drivers</h2>${kv([
       ['Woofer', `${wooferCount}${esc(d.woofer.brand)} ${esc(d.woofer.model)}`],
       ['Midrange', d.mid ? `${esc(d.mid.brand)} ${esc(d.mid.model)}` : '— (2-way)'],

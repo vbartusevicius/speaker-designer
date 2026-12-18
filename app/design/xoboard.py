@@ -132,6 +132,82 @@ def _norm_ref(role: str, raw_ref: str) -> str:
     return raw_ref if raw_ref.startswith(pfx) else f"{pfx}{raw_ref}"
 
 
+def _interp_pts(x: float, pts: list[tuple[float, float]]) -> float:
+    if x <= pts[0][0]:
+        return pts[0][1] * max(0.35, x / pts[0][0])
+    if x >= pts[-1][0]:
+        return pts[-1][1] * (x / pts[-1][0])
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x0 <= x <= x1:
+            t = (x - x0) / (x1 - x0)
+            return y0 + t * (y1 - y0)
+    return pts[-1][1]
+
+
+def _cap_vol_cm3(uf: float) -> float:
+    """Typical 250-400 V MKP axial film capacitor volume (cm³), fitted to Jantzen/Mundorf datasheets."""
+    return _interp_pts(uf, [
+        (1.0, 1.7), (2.2, 4.0), (3.3, 6.2), (4.7, 9.0), (6.8, 12.5), (10.0, 18.5),
+        (15.0, 28.0), (22.0, 35.0), (33.0, 53.0), (47.0, 75.0), (68.0, 108.0), (100.0, 153.0),
+    ])
+
+
+def _coil_vol_cm3(mh: float, cored: bool) -> float:
+    """Typical EU audio crossover inductor volume (cm³), air-core vs ferrite/iron-core."""
+    if cored:
+        return _interp_pts(mh, [(1.0, 22.0), (1.5, 28.0), (2.2, 40.0), (3.3, 57.0), (4.7, 78.0), (6.8, 108.0), (10.0, 155.0)])
+    return _interp_pts(mh, [(0.1, 10.0), (0.22, 20.0), (0.47, 32.0), (1.0, 59.0), (1.5, 85.0), (2.2, 131.0), (3.3, 182.0), (4.7, 244.0)])
+
+
+def estimate_passive_volume_L(W, n: int, M, T, xc: dict[str, Any]) -> float:
+    """Fast pre-layout estimate of passive crossover displacement (1.6 mm PCB + inductors + MKP caps + resistors) in litres."""
+    if (xc or {}).get("mode") != "passive":
+        return 0.0
+    from ..physics import crossover as xo
+    kind = xc.get("kind") or "LR2"
+    if kind not in xo.PASSIVE_COEF:
+        kind = "LR2"
+    f_wm = xc.get("f_wm")
+    f_mt = float(xc.get("f_mt") or 2500.0)
+    use_z = bool(xc.get("zobel", True))
+
+    vol_cm3 = 0.0
+    area_cm2 = 0.0
+
+    def add_lc(role: str, fc: float, r_nom: float) -> None:
+        nonlocal vol_cm3, area_cm2
+        L_h, C_f = xo.passive_lc(fc, r_nom, kind)
+        mh, uf = L_h * 1e3, C_f * 1e6
+        cored = xo.is_cored_inductor(role, mh)
+        vol_cm3 += _coil_vol_cm3(mh, cored) + _cap_vol_cm3(uf)
+        lw, lh, _ = _inductor_dims(mh, cored)
+        cw, ch, _ = _cap_dims(uf)
+        area_cm2 += (lw * lh + cw * ch) / 100.0
+
+    def add_zobel(re_tot: float, le_mh: float) -> None:
+        nonlocal vol_cm3, area_cm2
+        if not use_z or le_mh <= 0.1:
+            return
+        zb = xo.zobel(re_tot, le_mh)
+        uf = zb["C"] * 1e6
+        vol_cm3 += _cap_vol_cm3(uf) + 4.0
+        cw, ch, _ = _cap_dims(uf)
+        area_cm2 += (cw * ch + 42.0 * 12.0) / 100.0
+
+    re_w = float(W.Re) / max(1, n)
+    add_lc("woofer", float(f_wm or f_mt), 1.1 * re_w)
+    add_zobel(re_w, float(W.Le_mH) / max(1, n))
+    if M is not None and f_wm:
+        re_m = float(M.Re)
+        add_lc("mid", float(f_wm), 1.1 * re_m)
+        add_lc("mid", f_mt, 1.1 * re_m)
+        add_zobel(re_m, float(M.Le_mH))
+    add_lc("tweeter", f_mt, 1.1 * float(T.Re))
+    # Typical L-pad resistors (~8 cm³) + 1.6 mm FR-4 PCB substrate (~2.4x raw component area for pads/margins)
+    vol_cm3 += 8.0 + (area_cm2 * 2.4) * 0.16
+    return round(vol_cm3 / 1000.0, 3)
+
+
 def _expand_cap(role: str, pt: dict[str, Any], pos: str, net_a: str, net_b: str, note: str) -> list[dict[str, Any]]:
     vals = []
     for tok in str(pt.get("build", "")).replace("µF", "").replace("uF", "").split("+"):
@@ -159,6 +235,8 @@ def _expand_cap(role: str, pt: dict[str, Any], pos: str, net_a: str, net_b: str,
             "net_b": net_b,
             "w": w,
             "h": h,
+            "z_mm": h,
+            "vol_cm3": round(_cap_vol_cm3(uf), 1),
             "pitches": pitches,
             "zip_tie": uf >= 8.2,
             "orient": "axial",
@@ -176,7 +254,15 @@ def _cap_dims(uf: float) -> tuple[float, float, list[float]]:
     return 56.0, 32.0, [40.0, 50.0, 62.5]
 
 
-def _inductor_dims(mh: float) -> tuple[float, float, list[float]]:
+def _inductor_dims(mh: float, cored: bool = False) -> tuple[float, float, list[float]]:
+    if cored:
+        if mh <= 1.5:
+            return 40.0, 40.0, [24.0, 32.0, 40.0]
+        if mh <= 3.3:
+            return 48.0, 48.0, [28.0, 38.0, 48.0]
+        if mh <= 6.8:
+            return 56.0, 56.0, [32.0, 44.0, 56.0]
+        return 64.0, 64.0, [36.0, 48.0, 62.0]
     if mh <= 0.47:
         return 42.0, 42.0, [25.0, 35.0, 45.0]
     if mh <= 1.5:
@@ -186,11 +272,17 @@ def _inductor_dims(mh: float) -> tuple[float, float, list[float]]:
     return 76.0, 76.0, [40.0, 55.0, 70.0]
 
 
+def _coil_flat_height_mm(diam_mm: float, cored: bool) -> float:
+    return round(max(22.0, diam_mm * (0.68 if cored else 0.48)), 1)
+
+
 def _make_comp(role: str, pt: dict[str, Any], pos: str, net_a: str, net_b: str, note: str) -> dict[str, Any]:
     ref = _norm_ref(role, pt["ref"])
     if pt["type"] == "inductor":
         mh = float(pt.get("use_value") or pt.get("value") or 1.0)
-        w, h, pitches = _inductor_dims(mh)
+        spec = pt.get("spec", "air-core")
+        cored = ("iron" in spec.lower()) or ("ferrite" in spec.lower())
+        w, h, pitches = _inductor_dims(mh, cored=cored)
         return {
             "ref": ref,
             "role": role,
@@ -198,12 +290,16 @@ def _make_comp(role: str, pt: dict[str, Any], pos: str, net_a: str, net_b: str, 
             "pos": pos,
             "value_txt": f"{mh:g} mH",
             "silk_val": f"{mh:g}MH",
-            "spec": pt.get("spec", "air-core"),
+            "spec": spec,
+            "cored": cored,
             "note": note,
             "net_a": net_a,
             "net_b": net_b,
             "w": w,
             "h": h,
+            "diam_mm": w,
+            "z_mm": _coil_flat_height_mm(w, cored),
+            "vol_cm3": round(_coil_vol_cm3(mh, cored), 1),
             "pitches": pitches,
             "zip_tie": True,
             "orient": "flat-Z",
@@ -222,6 +318,8 @@ def _make_comp(role: str, pt: dict[str, Any], pos: str, net_a: str, net_b: str, 
         "net_b": net_b,
         "w": 42.0,
         "h": 12.0,
+        "z_mm": 16.0,
+        "vol_cm3": 4.0,
         "pitches": [40.0, 48.0],
         "zip_tie": False,
         "orient": "axial-standoff",
@@ -246,34 +344,47 @@ def _layout_subset(
     int_h = float(g.get("int_h") or 0)
     int_d = float(g.get("int_d") or 0)
 
-    margin = 8.0
-    term_col_w = 16.0
-    x_start = margin + term_col_w + 5.0
-    x_limit = max(x_start + 95.0, target_w - term_col_w - margin - 2.0)
-    y_cursor = margin + 4.0
-    placed: list[dict[str, Any]] = []
-    terminals: list[dict[str, Any]] = []
-    vias: list[dict[str, Any]] = []
+    margin = 7.0
+    term_col_w = 15.0
+    x_start = margin + term_col_w + 4.0
+
+    # Pre-expand components so we know true minimum slot width (fixes narrow compact cabinets)
     coil_idx = 0
-    max_x = x_start + 72.0
-
-    terminals.append({"ref": "IN+", "net": "IN+", "x": margin + 5.0, "y": margin + 15.0, "kind": "in_pos"})
-    terminals.append({"ref": "IN-", "net": "GND", "x": margin + 5.0, "y": margin + 27.0, "kind": "in_neg"})
-
-    row_meta: list[dict[str, Any]] = []
+    expanded_branches: list[tuple[str, list[dict[str, Any]]]] = []
+    min_slot_w = 52.0
     for role in branch_order:
         comps = _expand_branch_elements(role, xo_parts[role])
         for c in comps:
             if c["type"] == "L":
                 c["orient"] = COIL_ORIENTATIONS[coil_idx % len(COIL_ORIENTATIONS)]
                 coil_idx += 1
+                diam = float(c.get("diam_mm", c["w"]))
+                flat_h = _coil_flat_height_mm(diam, bool(c.get("cored")))
                 if c["orient"] == "vert-X":
-                    c["h"] = round(max(26.0, c["h"] * 0.46), 1)
+                    c["h"] = flat_h
+                    c["z_mm"] = diam
                 elif c["orient"] == "vert-Y":
-                    c["w"] = round(max(26.0, c["w"] * 0.46), 1)
+                    c["w"] = flat_h
+                    c["z_mm"] = diam
                     c["pitches"] = [20.0, 28.0, 36.0]
+                else:
+                    c["z_mm"] = flat_h
             c["slot_w"] = round(max(c["w"], max(c["pitches"]) + 8.0), 2)
+            min_slot_w = max(min_slot_w, c["slot_w"])
+        expanded_branches.append((role, comps))
 
+    x_limit = max(x_start + min_slot_w + 2.0, target_w - term_col_w - margin - 2.0)
+    y_cursor = margin + 4.0
+    placed: list[dict[str, Any]] = []
+    terminals: list[dict[str, Any]] = []
+    vias: list[dict[str, Any]] = []
+    max_x = x_start + min_slot_w
+
+    terminals.append({"ref": "IN+", "net": "IN+", "x": margin + 5.0, "y": margin + 15.0, "kind": "in_pos"})
+    terminals.append({"ref": "IN-", "net": "GND", "x": margin + 5.0, "y": margin + 27.0, "kind": "in_neg"})
+
+    row_meta: list[dict[str, Any]] = []
+    for role, comps in expanded_branches:
         subrows: list[list[dict[str, Any]]] = [[]]
         cur_w = x_start
         for c in comps:
@@ -393,16 +504,26 @@ def _layout_subset(
     mid_amp_2oz = _ipc2221_ampacity(3.5, 2.0, 10.0)
     dcr_per_100mm_mohm = round((0.246 / 6.0) * 100.0, 1)
 
+    max_comp_z = max((float(c.get("z_mm") or 24.0) for c in placed), default=24.0)
+    # 1.6 mm FR-4 PCB + 8 mm M4 nylon standoffs + tallest component
+    stack_z_mm = round(1.6 + 8.0 + max_comp_z, 1)
+    parts_cm3 = sum(float(c.get("vol_cm3") or 0.0) for c in placed)
+    board_cm2 = (board_w * board_h) / 100.0
+    volume_pcb_L = round((parts_cm3 + board_cm2 * 0.16) / 1000.0, 3)
+    volume_ply_L = round((parts_cm3 + board_cm2 * 0.90) / 1000.0, 3)
+
     fits_back = True
     mount_wall = "back wall"
     if int_w and int_h:
         lo_w, hi_w = min(int_w, int_h) - 6.0, max(int_w, int_h) - 6.0
         fits_back = (min(board_w, board_h) <= lo_w) and (max(board_w, board_h) <= hi_w)
         if not fits_back and int_d:
-            lo_s, hi_s = min(int_d, int_h) - 6.0, max(int_d, int_h) - 6.0
-            if (min(board_w, board_h) <= lo_s) and (max(board_w, board_h) <= hi_s):
-                fits_back = True
-                mount_wall = "side wall"
+            for cand_w, cand_h, wname in ((int_w, int_d, "bottom floor"), (int_d, int_h, "side wall")):
+                lo_s, hi_s = min(cand_w, cand_h) - 6.0, max(cand_w, cand_h) - 6.0
+                if (min(board_w, board_h) <= lo_s) and (max(board_w, board_h) <= hi_s):
+                    fits_back = True
+                    mount_wall = wname
+                    break
     w_cut = float((drivers.get("woofer") or {}).get("cutout_d_mm") or 0)
     fits_cutout = (min(board_w, board_h) <= w_cut - 8.0) if w_cut > 0 else False
 
@@ -418,6 +539,7 @@ def _layout_subset(
         "roles": list(branch_order),
         "board_w": board_w,
         "board_h": board_h,
+        "stack_z_mm": stack_z_mm,
         "components": placed,
         "terminals": terminals,
         "mount_holes": mount_holes,
@@ -431,8 +553,13 @@ def _layout_subset(
             "fits_back": fits_back,
             "mount_wall": mount_wall,
             "fits_cutout": fits_cutout,
+            "stack_z_mm": stack_z_mm,
+            "volume_pcb_L": volume_pcb_L,
+            "volume_ply_L": volume_ply_L,
+            "parts_cm3": round(parts_cm3, 0),
             "int_w": round(int_w, 0),
             "int_h": round(int_h, 0),
+            "int_d": round(int_d, 0),
             "woofer_cutout_mm": round(w_cut, 0),
             "est_pcb_eur": est_pcb_eur,
             "copper_oz": 2,
@@ -451,10 +578,301 @@ def _layout_subset(
     }
 
 
+# ================================================================== 3D Interior Obstacles & Best-Placement Solver
+
+_WALL_LABELS = {
+    "back": "back wall",
+    "bottom": "bottom floor",
+    "left": "left side wall",
+    "right": "right side wall",
+    "top": "top panel",
+}
+_WALL_PENALTY = {"back": 0.0, "bottom": 3.5, "left": 10.0, "right": 10.0, "top": 24.0}
+
+
+def _aabb_gap(a: tuple[float, float, float, float, float, float],
+              b: tuple[float, float, float, float, float, float]) -> tuple[bool, float]:
+    """Return (intersects, distance_or_penetration_mm). Positive distance if clear, positive penetration if intersecting."""
+    dx = max(a[0] - b[1], b[0] - a[1])
+    dy = max(a[2] - b[3], b[2] - a[3])
+    dz = max(a[4] - b[5], b[4] - a[5])
+    if dx < 0.0 and dy < 0.0 and dz < 0.0:
+        return True, min(-dx, -dy, -dz)
+    return False, math.sqrt(max(0.0, dx) ** 2 + max(0.0, dy) ** 2 + max(0.0, dz) ** 2)
+
+
+def build_interior_obstacles(result: dict[str, Any]) -> tuple[list[dict[str, Any]], list[tuple[float, float, float]]]:
+    """Build 3D interior obstacle AABBs (mm, origin at bottom-left-front inside corner) + woofer magnet centers."""
+    g = result.get("geometry") or {}
+    int_w = float(g.get("int_w") or 0)
+    int_h = float(g.get("int_h") or 0)
+    int_d = float(g.get("int_d") or 0)
+    ox = float(g.get("open_x") or 0)
+    oy = float(g.get("open_y") or 0)
+    bt = float(g.get("baffle_t") or 18.0)
+    bk = float(g.get("back_t") or 18.0)
+    wt = float(g.get("wall_t") or 18.0)
+
+    pos = (result.get("design") or {}).get("layout", {}).get("positions") or {}
+    dr = result.get("drivers") or {}
+    ch = result.get("chamber")
+    port = result.get("port")
+
+    obs: list[dict[str, Any]] = []
+    magnets: list[tuple[float, float, float]] = []
+
+    def add(kind: str, label: str, x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> None:
+        obs.append({
+            "kind": kind, "label": label,
+            "x0": max(0.0, x0), "x1": min(int_w, x1),
+            "y0": max(0.0, y0), "y1": min(int_h, y1),
+            "z0": max(0.0, z0), "z1": min(int_d, z1),
+        })
+
+    W = dr.get("woofer")
+    if W:
+        r = float(W.get("cutout_d_mm") or 140.0) / 2.0 + 4.0
+        dep = float(W.get("depth_mm") or 80.0) + 12.0
+        for i, p in enumerate(pos.get("woofer") or []):
+            cx, cy = float(p["x"]) - ox, float(p["y"]) - oy
+            add("woofer", f"woofer {i + 1}", cx - r, cx + r, cy - r, cy + r, 0.0, dep)
+            magnets.append((cx, cy, float(W.get("depth_mm") or 80.0)))
+
+    M = dr.get("mid")
+    if ch and pos.get("mid"):
+        cx = float(pos["mid"]["x"]) + float(ch.get("offset_x") or 0.0) - ox
+        cy = float(pos["mid"]["y"]) + float(ch.get("offset_y") or 0.0) - oy
+        hw = float(ch["ext_w"]) / 2.0 + 4.0
+        hh = float(ch["ext_h"]) / 2.0 + 4.0
+        add("mid_chamber", "midrange chamber", cx - hw, cx + hw, cy - hh, cy + hh, 0.0, float(ch["ext_depth"]) + 6.0)
+    elif M and pos.get("mid"):
+        cx, cy = float(pos["mid"]["x"]) - ox, float(pos["mid"]["y"]) - oy
+        r = float(M.get("cutout_d_mm") or 100.0) / 2.0 + 4.0
+        add("mid", "midrange driver", cx - r, cx + r, cy - r, cy + r, 0.0, float(M.get("depth_mm") or 60.0) + 10.0)
+
+    T = dr.get("tweeter")
+    if T and pos.get("tweeter"):
+        cx, cy = float(pos["tweeter"]["x"]) - ox, float(pos["tweeter"]["y"]) - oy
+        r = float(T.get("cutout_d_mm") or 75.0) / 2.0 + 4.0
+        add("tweeter", "tweeter", cx - r, cx + r, cy - r, cy + r, 0.0, float(T.get("depth_mm") or 30.0) + 8.0)
+
+    if port:
+        loc = port.get("location", "front")
+        shape = port.get("shape", "round")
+        plen = float(port.get("length_mm") or 0.0)
+        if shape == "slot":
+            l_in = max(0.0, plen - bt)
+            sw = float(port.get("slot_w_mm") or int_w * 0.5)
+            sh = float(port.get("slot_h_mm") or 40.0)
+            sx0 = (int_w - sw) / 2.0
+            sx1 = sx0 + sw
+            keep = max(sh * 1.5, 45.0)
+            add("port_tube", "slot port duct", sx0 - 4.0, sx1 + 4.0, 0.0, sh + 22.0, 0.0, min(int_d, l_in))
+            add("port_air", "slot port keep-clear zone", sx0 - 10.0, sx1 + 10.0, 0.0, sh + 26.0, max(0.0, l_in - 5.0), min(int_d, l_in + keep))
+        elif loc == "bottom":
+            l_in = max(0.0, plen - wt)
+            r_tube = float(port.get("outer_d_mm") or 60.0) / 2.0 + 4.0
+            d_in = float(port.get("d_mm") or 50.0)
+            keep = max(d_in, 40.0)
+            r_air = max(r_tube + 6.0, d_in * 0.75)
+            for i, p in enumerate(pos.get("port") or []):
+                px, pz = float(p["x"]), float(p["z"])
+                add("port_tube", f"bottom port tube {i + 1}", px - r_tube, px + r_tube, 0.0, min(int_h, l_in), pz - r_tube, pz + r_tube)
+                add("port_air", f"bottom port air zone {i + 1}", px - r_air, px + r_air, max(0.0, l_in - 5.0), min(int_h, l_in + keep), pz - r_air, pz + r_air)
+        else:
+            wall_t_port = bt if loc == "front" else bk
+            l_in = max(0.0, plen - wall_t_port)
+            r_tube = float(port.get("outer_d_mm") or 60.0) / 2.0 + 4.0
+            d_in = float(port.get("d_mm") or 50.0)
+            keep = max(d_in, 40.0)
+            r_air = max(r_tube + 6.0, d_in * 0.75)
+            for i, p in enumerate(pos.get("port") or []):
+                px, py = float(p["x"]) - ox, float(p["y"]) - oy
+                if loc == "front":
+                    add("port_tube", f"front port tube {i + 1}", px - r_tube, px + r_tube, py - r_tube, py + r_tube, 0.0, min(int_d, l_in))
+                    add("port_air", f"front port air zone {i + 1}", px - r_air, px + r_air, py - r_air, py + r_air, max(0.0, l_in - 5.0), min(int_d, l_in + keep))
+                else:
+                    add("port_tube", f"rear port tube {i + 1}", px - r_tube, px + r_tube, py - r_tube, py + r_tube, max(0.0, int_d - l_in), int_d)
+                    add("port_air", f"rear port air zone {i + 1}", px - r_air, px + r_air, py - r_air, py + r_air, max(0.0, int_d - l_in - keep), min(int_d, int_d - l_in + 5.0))
+
+    return obs, magnets
+
+
+def _wall_box(wall: str, u0: float, v0: float, bu: float, bv: float, sz: float,
+              int_w: float, int_h: float, int_d: float) -> tuple[float, float, float, float, float, float]:
+    if wall == "back":
+        return (u0, u0 + bu, v0, v0 + bv, int_d - sz, int_d)
+    if wall == "bottom":
+        return (u0, u0 + bu, 0.0, sz, v0, v0 + bv)
+    if wall == "left":
+        return (0.0, sz, v0, v0 + bv, u0, u0 + bu)
+    if wall == "right":
+        return (int_w - sz, int_w, v0, v0 + bv, u0, u0 + bu)
+    return (u0, u0 + bu, int_h - sz, int_h, v0, v0 + bv)  # top
+
+
+def _axis_candidates(lo: float, hi: float, span: float, obs_intervals: list[tuple[float, float]]) -> list[float]:
+    if hi < lo - 0.05:
+        return []
+    if hi <= lo + 0.5:
+        return [lo]
+    n_grid = 9
+    pts = {round(lo + (hi - lo) * i / (n_grid - 1), 1) for i in range(n_grid)}
+    for o0, o1 in obs_intervals:
+        for cand in (o1 + 2.0, o0 - span - 2.0):
+            if lo <= cand <= hi:
+                pts.add(round(cand, 1))
+    return sorted(pts)
+
+
+def place_boards_3d(boards: list[dict[str, Any]], result: dict[str, Any]) -> dict[str, Any]:
+    """Find collision-free optimal 3D wall placement for one or more crossover boards inside the cabinet."""
+    g = result.get("geometry") or {}
+    int_w = float(g.get("int_w") or 0)
+    int_h = float(g.get("int_h") or 0)
+    int_d = float(g.get("int_d") or 0)
+    if not (int_w > 0 and int_h > 0 and int_d > 0):
+        return {"all_ok": False, "placements": [], "collisions": ["Cabinet interior dimensions missing"], "obstacles": []}
+
+    obstacles, magnets = build_interior_obstacles(result)
+    dyn_obs = list(obstacles)
+    edge = 6.0
+    placements: list[dict[str, Any]] = []
+    all_collisions: list[str] = []
+
+    # Place largest boards first so smaller boards tuck cleanly around them
+    order = sorted(range(len(boards)), key=lambda i: -(boards[i]["board_w"] * boards[i]["board_h"]))
+    placed_by_idx: dict[int, dict[str, Any]] = {}
+
+    wall_spans = {
+        "back": (int_w, int_h, int_d),
+        "bottom": (int_w, int_d, int_h),
+        "left": (int_d, int_h, int_w),
+        "right": (int_d, int_h, int_w),
+        "top": (int_w, int_d, int_h),
+    }
+
+    for idx in order:
+        bd = boards[idx]
+        bw, bh = float(bd["board_w"]), float(bd["board_h"])
+        sz = float(bd.get("stack_z_mm") or 52.0)
+
+        best_valid: tuple[float, dict[str, Any]] | None = None
+        best_fallback: tuple[float, dict[str, Any]] | None = None
+
+        for wall in ("back", "bottom", "left", "right", "top"):
+            U, V, D_perp = wall_spans[wall]
+            if sz > D_perp - 8.0:
+                continue
+            orients = [(bw, bh, False)] if abs(bw - bh) < 0.5 else [(bw, bh, False), (bh, bw, True)]
+
+            # Collect obstacle intervals projected onto this wall's (u, v) axes for exact pocket anchors
+            u_obs, v_obs = [], []
+            for o in dyn_obs:
+                if wall == "back":
+                    u_obs.append((o["x0"], o["x1"])); v_obs.append((o["y0"], o["y1"]))
+                elif wall in ("bottom", "top"):
+                    u_obs.append((o["x0"], o["x1"])); v_obs.append((o["z0"], o["z1"]))
+                else:
+                    u_obs.append((o["z0"], o["z1"])); v_obs.append((o["y0"], o["y1"]))
+
+            for bu, bv, rotated in orients:
+                us = _axis_candidates(edge, U - edge - bu, bu, u_obs)
+                vs = _axis_candidates(edge, V - edge - bv, bv, v_obs)
+                for u0 in us:
+                    for v0 in vs:
+                        box = _wall_box(wall, u0, v0, bu, bv, sz, int_w, int_h, int_d)
+                        hits: list[str] = []
+                        pen_sum = 0.0
+                        min_clr = 999.0
+                        port_clr = 999.0
+                        for o in dyn_obs:
+                            ob = (o["x0"], o["x1"], o["y0"], o["y1"], o["z0"], o["z1"])
+                            hit, val = _aabb_gap(box, ob)
+                            if hit:
+                                hits.append(o["label"])
+                                pen_sum += val + (40.0 if o["kind"] in ("port_tube", "mid_chamber", "woofer", "xo_board") else 20.0)
+                                min_clr = min(min_clr, -val)
+                                if o["kind"] in ("port_tube", "port_air"):
+                                    port_clr = min(port_clr, -val)
+                            else:
+                                min_clr = min(min_clr, val)
+                                if o["kind"] in ("port_tube", "port_air"):
+                                    port_clr = min(port_clr, val)
+
+                        cx = (box[0] + box[1]) / 2.0
+                        cy = (box[2] + box[3]) / 2.0
+                        cz = (box[4] + box[5]) / 2.0
+                        mag_d = min((math.sqrt((cx - mx) ** 2 + (cy - my) ** 2 + (cz - mz) ** 2) for mx, my, mz in magnets), default=150.0)
+
+                        # Lower score = better placement
+                        score = (
+                            _WALL_PENALTY[wall]
+                            - 0.14 * min(mag_d, 140.0)
+                            - 0.12 * min(port_clr, 100.0)
+                            - 0.08 * min(max(0.0, min_clr), 80.0)
+                            + 0.015 * abs(cy - int_h * 0.35)
+                        )
+                        rec = {
+                            "name": bd["name"],
+                            "roles": list(bd["roles"]),
+                            "wall": wall,
+                            "wall_label": _WALL_LABELS[wall],
+                            "rotated": rotated,
+                            "board_w": bw,
+                            "board_h": bh,
+                            "stack_z_mm": sz,
+                            "x0": round(box[0], 1), "x1": round(box[1], 1),
+                            "y0": round(box[2], 1), "y1": round(box[3], 1),
+                            "z0": round(box[4], 1), "z1": round(box[5], 1),
+                            "ok": not hits,
+                            "collisions": hits,
+                            "min_clearance_mm": round(min_clr, 1) if min_clr < 900 else None,
+                            "port_clearance_mm": round(port_clr, 1) if port_clr < 900 else None,
+                            "magnet_dist_mm": round(mag_d, 0),
+                        }
+                        if not hits:
+                            if best_valid is None or score < best_valid[0]:
+                                best_valid = (score, rec)
+                        else:
+                            fscore = pen_sum * 10.0 + score
+                            if best_fallback is None or fscore < best_fallback[0]:
+                                best_fallback = (fscore, rec)
+
+        chosen = best_valid[1] if best_valid else (best_fallback[1] if best_fallback else None)
+        if chosen is None:
+            msg = f"{bd['name']} ({bw:.0f} × {bh:.0f} × {sz:.0f} mm) does not fit on any interior cabinet wall"
+            chosen = {
+                "name": bd["name"], "roles": list(bd["roles"]), "wall": "none", "wall_label": "does not fit",
+                "rotated": False, "board_w": bw, "board_h": bh, "stack_z_mm": sz,
+                "x0": 0.0, "x1": 0.0, "y0": 0.0, "y1": 0.0, "z0": 0.0, "z1": 0.0,
+                "ok": False, "collisions": [msg], "min_clearance_mm": -1.0, "port_clearance_mm": None, "magnet_dist_mm": 0.0,
+            }
+            all_collisions.append(msg)
+        else:
+            if not chosen["ok"]:
+                all_collisions.append(f"{bd['name']} on {chosen['wall_label']} collides with: {', '.join(chosen['collisions'])}")
+            dyn_obs.append({
+                "kind": "xo_board", "label": bd["name"],
+                "x0": max(0.0, chosen["x0"] - 8.0), "x1": min(int_w, chosen["x1"] + 8.0),
+                "y0": max(0.0, chosen["y0"] - 8.0), "y1": min(int_h, chosen["y1"] + 8.0),
+                "z0": max(0.0, chosen["z0"] - 8.0), "z1": min(int_d, chosen["z1"] + 8.0),
+            })
+        placed_by_idx[idx] = chosen
+
+    placements = [placed_by_idx[i] for i in range(len(boards))]
+    return {
+        "all_ok": all(p["ok"] for p in placements) and len(placements) == len(boards),
+        "placements": placements,
+        "collisions": all_collisions,
+        "obstacles": obstacles,
+    }
+
+
 def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") -> dict[str, Any]:
-    """Build either 1 unified crossover board sized for the cabinet back wall OR 1 board per driver.
-    In 'auto' mode: fits on 1 single board whenever possible; automatically switches to 1 board per driver
-    when a compact cabinet back wall cannot hold a single combined board."""
+    """Build either 1 unified crossover board sized for the cabinet OR 1 board per driver, with 3D collision-free placement.
+    In 'auto' mode: fits on 1 single board whenever a collision-free 3D interior placement exists; automatically
+    switches to 1 board per driver when compact walls or internal obstacles (port, mid chamber, woofer) block a single board."""
     xo_parts = result.get("crossover_parts") or {}
     x = result.get("design", {}).get("crossover") or {}
     g = result.get("geometry") or {}
@@ -469,32 +887,91 @@ def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") ->
     int_w = float(g.get("int_w") or 0)
     int_h = float(g.get("int_h") or 0)
     int_d = float(g.get("int_d") or 0)
-    # Constrain board width to the cabinet's back-wall width (or wider side wall if back wall is very narrow)
-    narrow_back = min(int_w, int_h) - 10.0 if (int_w and int_h) else 260.0
-    target_w = max(175.0, min(280.0, narrow_back))
 
-    single = _layout_subset(result, branch_order, "Combined Crossover", target_w)
-    if not single["stats"]["fits_back"] and int_d and int_h:
-        side_w = max(175.0, min(280.0, min(int_d, int_h) - 10.0))
-        cand_side = _layout_subset(result, branch_order, "Combined Crossover", side_w)
-        if cand_side["stats"]["fits_back"]:
-            single = cand_side
-    use_per_driver = (split_mode == "per_driver") or (split_mode == "auto" and not single["stats"]["fits_back"] and len(branch_order) > 1)
+    # Try candidate board target widths (including rotated aspect ratios so 2-per-row boards can rotate 90 deg onto narrow walls)
+    cand_widths: list[float] = []
+    if int_w and int_h:
+        cand_widths.append(max(110.0, min(280.0, min(int_w, int_h) - 12.0)))
+    if int_w and int_d:
+        cand_widths.append(max(110.0, min(280.0, min(int_w, int_d) - 12.0)))
+    if int_d and int_h:
+        cand_widths.append(max(110.0, min(280.0, min(int_d, int_h) - 12.0)))
+    if int_w and int_h and int_d:
+        cand_widths.append(max(150.0, min(260.0, max(int_w, int_d) - 12.0)))
+        cand_widths.append(205.0)
+    if not cand_widths:
+        cand_widths = [240.0]
+    # Deduplicate while preserving preference order
+    uniq_widths: list[float] = []
+    for tw in cand_widths:
+        if all(abs(tw - u) > 6.0 for u in uniq_widths):
+            uniq_widths.append(tw)
+
+    single = _layout_subset(result, branch_order, "Combined Crossover", uniq_widths[0])
+    single_3d = place_boards_3d([single], result)
+    for tw in uniq_widths[1:]:
+        if single_3d["all_ok"]:
+            break
+        cand = _layout_subset(result, branch_order, "Combined Crossover", tw)
+        cand_3d = place_boards_3d([cand], result)
+        if cand_3d["all_ok"]:
+            single, single_3d = cand, cand_3d
+            break
+
+    use_per_driver = (split_mode == "per_driver") or (
+        split_mode == "auto" and not single_3d["all_ok"] and len(branch_order) > 1
+    )
 
     if use_per_driver:
         role_titles = {"woofer": "Woofer Board", "mid": "Midrange Board", "tweeter": "Tweeter Board"}
-        boards = [_layout_subset(result, [r], role_titles.get(r, r.title()), target_w) for r in branch_order]
+        boards = [_layout_subset(result, [r], role_titles.get(r, r.title()), uniq_widths[0]) for r in branch_order]
+        p3d = place_boards_3d(boards, result)
+        for tw in uniq_widths[1:]:
+            if p3d["all_ok"]:
+                break
+            cand_bs = [_layout_subset(result, [r], role_titles.get(r, r.title()), tw) for r in branch_order]
+            cand_p3d = place_boards_3d(cand_bs, result)
+            if cand_p3d["all_ok"]:
+                boards, p3d = cand_bs, cand_p3d
+                break
         actual_mode = "per_driver"
     else:
         boards = [single]
+        p3d = single_3d
         actual_mode = "single"
+
+    # Attach exact 3D placement to each board & update fits_back / mount_wall from real 3D check
+    for bd, pl in zip(boards, p3d["placements"]):
+        bd["placement"] = pl
+        bd["stats"]["fits_back"] = bool(pl["ok"])
+        bd["stats"]["mount_wall"] = pl["wall_label"]
+        bd["stats"]["collisions"] = pl["collisions"]
+        bd["stats"]["min_clearance_mm"] = pl["min_clearance_mm"]
+        bd["stats"]["port_clearance_mm"] = pl["port_clearance_mm"]
+        bd["stats"]["magnet_dist_mm"] = pl["magnet_dist_mm"]
+
+    total_vol_pcb_L = round(sum(b["stats"]["volume_pcb_L"] for b in boards), 3)
+    total_vol_ply_L = round(sum(b["stats"]["volume_ply_L"] for b in boards), 3)
+    walls_used = sorted({pl["wall"] for pl in p3d["placements"] if pl["wall"] != "none"})
 
     return {
         "available": True,
         "split_mode": actual_mode,
         "auto_split": (split_mode == "auto" and actual_mode == "per_driver"),
-        "single_fits": single["stats"]["fits_back"],
+        "single_fits": bool(single_3d["all_ok"]),
         "boards": boards,
+        "placement_3d": {
+            "all_ok": p3d["all_ok"],
+            "walls": walls_used,
+            "collisions": p3d["collisions"],
+            "boards": p3d["placements"],
+            "volume_pcb_L": total_vol_pcb_L,
+            "volume_ply_L": total_vol_ply_L,
+            "damping_note": (
+                f"Cut out back/wall damping behind crossover board(s) on {', '.join(_WALL_LABELS[w] for w in walls_used)} "
+                "and keep polyester wadding >= 25 mm away from 10 W resistors."
+            ) if walls_used else None,
+        },
         # Backwards-compatible summary fields from primary board
         "board_w": boards[0]["board_w"],
         "board_h": boards[0]["board_h"],
@@ -508,9 +985,14 @@ def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") ->
             "pth_count": sum(b["stats"]["pth_count"] for b in boards),
             "npth_count": sum(b["stats"]["npth_count"] for b in boards),
             "via_count": sum(b["stats"]["via_count"] for b in boards),
-            "fits_back": all(b["stats"]["fits_back"] for b in boards),
+            "fits_back": bool(p3d["all_ok"]),
+            "fits_3d": bool(p3d["all_ok"]),
+            "collisions": p3d["collisions"],
             "fits_cutout": all(b["stats"]["fits_cutout"] for b in boards),
             "coil_ok": all(b["stats"]["coil_ok"] for b in boards),
+            "volume_pcb_L": total_vol_pcb_L,
+            "volume_ply_L": total_vol_ply_L,
+            "max_stack_z_mm": max(b["stats"]["stack_z_mm"] for b in boards),
             "est_pcb_eur": sum(b["stats"]["est_pcb_eur"] for b in boards),
         },
     }

@@ -73,7 +73,7 @@ def _rounded_network(network: list[tuple[str, str, Any]], parts: list[dict[str, 
             pos_i["R"] += 1
             pos_i["C"] += 1
             out.append((pos, "RC", (rv, cv)))
-        elif kind == "R" and pos == "series" and val < 0.55 and (pos_i["R"] >= len(idx_by_type["R"]) or abs(idx_by_type["R"][pos_i["R"]] - val) > 0.2):
+        elif kind == "R" and pos == "series" and val < 0.85 and (pos_i["R"] >= len(idx_by_type["R"]) or abs(idx_by_type["R"][pos_i["R"]] - val) > 0.2):
             # Internal coil DCR series resistor (not listed as discrete R in BOM)
             out.append((pos, kind, val))
         elif kind in pos_i and pos_i[kind] < len(idx_by_type[kind]):

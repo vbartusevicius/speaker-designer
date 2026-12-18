@@ -145,6 +145,18 @@ AMP_W, Z_NOM = 100.0, 8.0  # rating basis: up to a 100 W / 8 ohm amplifier
 V_PK = (2 * AMP_W * Z_NOM) ** 0.5  # ~40 V peak
 
 
+def is_cored_inductor(role: str, mh: float) -> bool:
+    """Iron/ferrite core for large woofer (>1 mH) or midrange (>2.2 mH) coils to keep size, weight, and DCR manageable."""
+    return (role == "woofer" and mh > 1.0) or (role == "mid" and mh > 2.2)
+
+
+def inductor_dcr_ohm(mh: float, cored: bool) -> float:
+    """Typical DC resistance (ohms) for EU audio crossover coils (1.0-1.4 mm copper wire)."""
+    if cored:
+        return round(min(0.48, 0.08 + 0.06 * mh), 2)
+    return round(min(0.65, 0.10 + 0.24 * mh), 2)
+
+
 def _details(kind, value, position, role):
     if kind == "C":
         uf = value * 1e6
@@ -156,10 +168,12 @@ def _details(kind, value, position, role):
         return d
     if kind == "L":
         mh = value * 1e3
-        cored = role == "woofer" and mh > 1.0
+        cored = is_cored_inductor(role, mh)
+        dcr = inductor_dcr_ohm(mh, cored)
         irms = (AMP_W / Z_NOM) ** 0.5
         return [("ferrite/iron core (P-core or I-core), saturation current >= 10 A" if cored else "air-core (no saturation, lowest distortion)"),
-                ("wire 1.2-1.4 mm, DCR <= 0.3 ohm (each 0.1 ohm costs woofer damping)" if role == "woofer" else "wire 0.8-1.0 mm, DCR <= 0.5 ohm"),
+                (f"wire 1.2-1.4 mm, DCR <= {max(0.3, dcr):.2f} ohm (each 0.1 ohm costs woofer damping)" if role == "woofer"
+                 else f"wire 0.8-1.2 mm, DCR <= {max(0.45, dcr):.2f} ohm"),
                 f"current {irms:.1f} A rms continuous at 100 W; tolerance ±3 %"]
     return ["non-inductive metal-oxide (MOX) or cement/wirewound-free type" if role == "tweeter" else "metal-oxide (MOX) or cement resistor",
             "power rating 10 W (20 W if you play very loud); tolerance ±5 %"]
@@ -181,11 +195,11 @@ def _part0(ref, kind, value, position, role):
         use = nearest(COIL_MH, mh)
         if abs(use - mh) / mh > 0.03 and use < mh:  # can unwind a coil, not add turns
             use = min([c for c in COIL_MH if c >= mh] or [COIL_MH[-1]])
-        cored = role == "woofer" and mh > 1.0
+        cored = is_cored_inductor(role, mh)
         return {"ref": ref, "type": "inductor", "value": round(mh, 3), "unit": "mH", "position": position,
                 "build": f"{use:g} mH" + (" (unwind turns to fine-tune)" if abs(use - mh) / mh > 0.03 else ""), "use_value": use,
                 "build_error_pct": round(abs(use - mh) / mh * 100, 1),
-                "spec": ("ferrite/iron-core, 1.0-1.4 mm wire, DCR <= 0.4 ohm" if cored else "air-core, 0.8-1.2 mm wire (low distortion)"),
+                "spec": ("ferrite/iron-core, 1.0-1.4 mm wire, DCR <= 0.45 ohm" if cored else "air-core, 0.8-1.2 mm wire (low distortion)"),
                 "est_eur": round((6 + 1.6 * mh) if cored else (4 + 4.5 * mh), 2)}
     use = nearest(RES_OHM, value)
     return {"ref": ref, "type": "resistor", "value": round(value, 2), "unit": "Ω", "position": position,
@@ -195,7 +209,7 @@ def _part0(ref, kind, value, position, role):
 
 def build_passive(role: str, fx_low: Optional[float], fx_high: Optional[float], r_nom: float,
                   re: float, le_mH: float, atten_db: float, kind: str = "LR2",
-                  use_zobel: bool = True, inductor_dcr: float = 0.3) -> dict:
+                  use_zobel: bool = True, inductor_dcr: Optional[float] = None) -> dict:
     """Design the passive branch for one way. Returns network, buildable parts list and schematic."""
     net, parts, sch = [], [], []
     n = {"C": 0, "L": 0, "R": 0}
@@ -223,8 +237,9 @@ def build_passive(role: str, fx_low: Optional[float], fx_high: Optional[float], 
         add("shunt", "L", L)
     if fx_high:  # low-pass section
         L, Cc = passive_lc(fx_high, r_nom, kind)
+        dcr = inductor_dcr if inductor_dcr is not None else inductor_dcr_ohm(L * 1e3, is_cored_inductor(role, L * 1e3))
         add("series", "L", L)
-        add("series", "R", inductor_dcr, show=False)
+        add("series", "R", dcr, show=False)
         add("shunt", "C", Cc)
     pad = lpad(r_nom, atten_db)
     if pad["Rs"]:

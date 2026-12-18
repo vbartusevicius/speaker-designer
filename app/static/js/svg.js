@@ -142,6 +142,8 @@ function driverGlyph(drv, x, y, role, idx, editable, bolts) {
   return `${s}<circle r="${ro}" fill="none" stroke="${COL[role]}" stroke-width="2.4"/></g>`;
 }
 
+const xoShortTag = (b) => (b.roles?.length === 1 ? `XO-${b.roles[0][0].toUpperCase()}` : 'XO');
+
 export function frontSVG(r, mirror, editable, pxW, opts = {}) {
   const T = themeTokens();
   const g = r.geometry;
@@ -183,6 +185,19 @@ export function frontSVG(r, mirror, editable, pxW, opts = {}) {
     s += `<rect x="${X(cx) - ch.ext_w / 2}" y="${Y(cy + ch.ext_h / 2)}" width="${ch.ext_w}" height="${ch.ext_h}" fill="${COL.mid}" fill-opacity="0.09" stroke="${COL.mid}" stroke-width="1.3" stroke-dasharray="7 4" pointer-events="none"/>`;
     s += `<text x="${X(cx) - ch.ext_w / 2 + 4}" y="${Y(cy - ch.ext_h / 2) - 4}" font-size="10" fill="${COL.mid}" pointer-events="none">mid chamber</text>`;
   }
+
+  (r.crossover_placement?.boards || []).filter((b) => b.wall && b.wall !== 'none').forEach((b) => {
+    const bx0 = g.open_x + b.x0;
+    const bx1 = g.open_x + b.x1;
+    const by0 = g.open_y + b.y0;
+    const by1 = g.open_y + b.y1;
+    const rx = mirror ? W - bx1 : bx0;
+    const rw = Math.max(4, bx1 - bx0);
+    const rh = Math.max(4, by1 - by0);
+    const col = b.ok ? COL.xo : T.bad;
+    s += `<rect x="${rx}" y="${Y(by1)}" width="${rw}" height="${rh}" fill="${col}" fill-opacity="0.11" stroke="${col}" stroke-width="1.3" stroke-dasharray="5 3" pointer-events="none"/>`;
+    s += `<text x="${rx + 4}" y="${Y(by0) - 4}" font-size="9.5" font-weight="600" fill="${col}" pointer-events="none">${xoShortTag(b)} (${b.wall})</text>`;
+  });
 
   (pos.woofer || []).forEach((p, i) => { s += driverGlyph(dr.woofer, X(p.x), Y(p.y), 'woofer', i, editable, opts.bolts); });
   if (dr.mid && pos.mid) s += driverGlyph(dr.mid, X(pos.mid.x), Y(pos.mid.y), 'mid', 0, editable, opts.bolts);
@@ -332,6 +347,18 @@ export function sideSVG(r, pxW, showTitle = true) {
     }
   }
 
+  (r.crossover_placement?.boards || []).filter((b) => b.wall && b.wall !== 'none').forEach((b) => {
+    const col = b.ok ? COL.xo : T.bad;
+    const rw = Math.max(4, b.z1 - b.z0);
+    const rh = Math.max(4, b.y1 - b.y0);
+    const ry = Y(g.open_y + b.y1);
+    s += `<rect x="${b.z0}" y="${ry}" width="${rw}" height="${rh}" fill="${col}" fill-opacity="0.20" stroke="${col}" stroke-width="1.4" stroke-dasharray="4 2"/>`;
+    if (b.wall === 'back') s += `<rect x="${b.z1 - 4}" y="${ry}" width="4" height="${rh}" fill="${col}"/>`;
+    else if (b.wall === 'bottom') s += `<rect x="${b.z0}" y="${Y(g.open_y + b.y0 + 4)}" width="${rw}" height="4" fill="${col}"/>`;
+    else if (b.wall === 'top') s += `<rect x="${b.z0}" y="${ry}" width="${rw}" height="4" fill="${col}"/>`;
+    s += `<text x="${(b.z0 + b.z1) / 2}" y="${ry + rh / 2 + fs * 0.35}" font-size="${Math.max(9.5, fs * 0.88)}" font-weight="700" text-anchor="middle" fill="${col}">${xoShortTag(b)} · ${b.wall}</text>`;
+  });
+
   s += `<g stroke="${T.cadDim}" stroke-width="1" opacity="0.85"><line x1="0" y1="${ymax - ymin + 4}" x2="${D}" y2="${ymax - ymin + 4}"/><line x1="0" y1="${ymax - ymin}" x2="0" y2="${ymax - ymin + 8}"/><line x1="${D}" y1="${ymax - ymin}" x2="${D}" y2="${ymax - ymin + 8}"/></g>`;
   s += `<text x="${D / 2}" y="${ymax - ymin + fs + 7}" font-size="${fs}" text-anchor="middle" fill="${T.cadDim}">${fmt(D, 0)} mm inside</text>`;
   const titleSvg = showTitle ? `<text x="${(zmax + zmin) / 2}" y="-6" font-size="${fs}" text-anchor="middle" fill="${T.cadTitle}" font-weight="600">Side section (front ←)</text>` : '';
@@ -392,6 +419,20 @@ export function topSVG(r, pxW, showTitle = true) {
       (pos.port || []).forEach((p) => { s += `<rect x="${p.x - port.outer_d_mm / 2}" y="0" width="${port.outer_d_mm}" height="${rL}" ${pStyle}/>`; });
     }
   }
+
+  (r.crossover_placement?.boards || []).filter((b) => b.wall && b.wall !== 'none').forEach((b) => {
+    const col = b.ok ? COL.xo : T.bad;
+    const rx = g.open_x + b.x0;
+    const rw = Math.max(4, b.x1 - b.x0);
+    const ry = Zs(b.z1);
+    const rh = Math.max(4, b.z1 - b.z0);
+    s += `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${col}" fill-opacity="0.20" stroke="${col}" stroke-width="1.4" stroke-dasharray="4 2"/>`;
+    if (b.wall === 'back') s += `<rect x="${rx}" y="${ry}" width="${rw}" height="4" fill="${col}"/>`;
+    else if (b.wall === 'left') s += `<rect x="${rx}" y="${ry}" width="4" height="${rh}" fill="${col}"/>`;
+    else if (b.wall === 'right') s += `<rect x="${rx + rw - 4}" y="${ry}" width="4" height="${rh}" fill="${col}"/>`;
+    s += `<text x="${rx + rw / 2}" y="${ry + rh / 2 + 3.5}" font-size="10" font-weight="700" text-anchor="middle" fill="${col}">${xoShortTag(b)} · ${b.wall}</text>`;
+  });
+
   const titleSvg = showTitle ? `<text x="${W / 2}" y="-5" font-size="11.5" text-anchor="middle" fill="${T.cadTitle}" font-weight="600">Top section, left speaker (front ↓)</text>` : '';
   return `${s}${titleSvg}</svg>`;
 }
@@ -447,6 +488,35 @@ export function isoSVG(r, pxW, showTitle = true) {
     const sx = g.open_x + (g.open_w - port.slot_w_mm) / 2;
     s += `<rect x="${sx}" y="${Y(g.open_y + port.slot_h_mm)}" width="${port.slot_w_mm}" height="${port.slot_h_mm}" fill="#0a0c11" stroke="${COL.port}" stroke-width="1.8"/>`;
   }
+
+  const xoBoards = (r.crossover_placement?.boards || []).filter((b) => b.wall && b.wall !== 'none');
+  if (xoBoards.length) {
+    const iso = (xi, yi, zi) => {
+      const u = (g.open_x + xi) / W;
+      const v = (g.baffle_t + zi) / Dp;
+      const w = (H - (g.open_y + yi)) / H;
+      return [u * W + v * dx, Y(H) - v * dy + w * H];
+    };
+    const poly = (pts) => pts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' ');
+    xoBoards.forEach((b) => {
+      const col = b.ok ? COL.xo : T.bad;
+      const f00 = iso(b.x0, b.y0, b.z0);
+      const f10 = iso(b.x1, b.y0, b.z0);
+      const f11 = iso(b.x1, b.y1, b.z0);
+      const f01 = iso(b.x0, b.y1, b.z0);
+      const b00 = iso(b.x0, b.y0, b.z1);
+      const b10 = iso(b.x1, b.y0, b.z1);
+      const b11 = iso(b.x1, b.y1, b.z1);
+      const b01 = iso(b.x0, b.y1, b.z1);
+      const ctr = iso((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+      s += `<polygon points="${poly([b00, b10, b11, b01])}" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="0.9" stroke-dasharray="3 2"/>`;
+      s += `<polygon points="${poly([f10, b10, b11, f11])}" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="1.1"/>`;
+      s += `<polygon points="${poly([f01, f11, b11, b01])}" fill="${col}" fill-opacity="0.26" stroke="${col}" stroke-width="1.1"/>`;
+      s += `<polygon points="${poly([f00, f10, f11, f01])}" fill="${col}" fill-opacity="0.18" stroke="${col}" stroke-width="1.3" stroke-dasharray="4 2"/>`;
+      s += `<text x="${ctr[0].toFixed(1)}" y="${(ctr[1] + fs * 0.35).toFixed(1)}" font-size="${Math.max(9.5, fs * 0.85)}" font-weight="700" text-anchor="middle" fill="${col}">${xoShortTag(b)} (${b.wall})</text>`;
+    });
+  }
+
   const titleSvg = showTitle ? `<text x="${((W + dx) / 2).toFixed(1)}" y="-6" font-size="${fs}" text-anchor="middle" fill="${T.cadTitle}" font-weight="600">3D · ${fmt(W, 0)} × ${fmt(H, 0)} × ${fmt(Dp, 0)} mm</text>` : '';
   return `${s}${titleSvg}</svg>`;
 }

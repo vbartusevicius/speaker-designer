@@ -362,10 +362,33 @@ export async function runBem() {
   }
 }
 
+const CAD_ZOOM_MIN = 0.5;
+const CAD_ZOOM_MAX = 3.0;
+
+function syncCadZoomUI() {
+  const z = state.cadZoom[state.cadView] ?? 1;
+  const reset = $('#cad-z-reset');
+  if (reset) reset.textContent = `${Math.round(z * 100)}%`;
+  const zOut = $('#cad-z-out');
+  const zIn = $('#cad-z-in');
+  if (zOut) zOut.disabled = z <= CAD_ZOOM_MIN + 0.001;
+  if (zIn) zIn.disabled = z >= CAD_ZOOM_MAX - 0.001;
+}
+
+function setCadZoom(next) {
+  const clamped = Math.round(Math.max(CAD_ZOOM_MIN, Math.min(CAD_ZOOM_MAX, next)) * 100) / 100;
+  state.cadZoom[state.cadView] = clamped;
+  syncCadZoomUI();
+  if (!state.result) return;
+  if (state.cadView === 'sections') renderSections(state.result);
+  else renderViews(state.result);
+}
+
 function setCadView(view) {
   state.cadView = view === 'sections' ? 'sections' : 'front';
   $$('#cad-view-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.cadview === state.cadView));
   $$('.cad-pane').forEach((p) => p.classList.toggle('active', p.id === `cad-pane-${state.cadView}`));
+  syncCadZoomUI();
   if (state.cadView === 'sections' && state.result) renderSections(state.result);
   if (state.cadView === 'front' && state.result) renderViews(state.result);
 }
@@ -674,6 +697,47 @@ export function initWorkspace() {
   $$('#cad-view-tabs button').forEach((btn) => {
     btn.onclick = () => setCadView(btn.dataset.cadview);
   });
+
+  $('#cad-z-out').onclick = () => setCadZoom((state.cadZoom[state.cadView] ?? 1) - 0.25);
+  $('#cad-z-in').onclick = () => setCadZoom((state.cadZoom[state.cadView] ?? 1) + 0.25);
+  $('#cad-z-reset').onclick = () => setCadZoom(1);
+  syncCadZoomUI();
+
+  const cadBodyEl = $('.wb-cad-body');
+  if (cadBodyEl) {
+    cadBodyEl.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const cur = state.cadZoom[state.cadView] ?? 1;
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setCadZoom(cur * factor);
+    }, { passive: false });
+
+    cadBodyEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('g.drag, g.cad-port-click, button, input, a')) return;
+      const z = state.cadZoom[state.cadView] ?? 1;
+      if (z <= 1.001) return;
+      const scroller = state.cadView === 'sections' ? e.target.closest('.sec-vp') : cadBodyEl;
+      if (!scroller) return;
+      const panHost = state.cadView === 'sections' ? scroller : $('#t-views');
+      const sx = e.clientX;
+      const sy = e.clientY;
+      const sl = scroller.scrollLeft;
+      const st = scroller.scrollTop;
+      panHost?.classList.add('panning');
+      const onMove = (ev) => {
+        scroller.scrollLeft = sl - (ev.clientX - sx);
+        scroller.scrollTop = st - (ev.clientY - sy);
+      };
+      const onUp = () => {
+        panHost?.classList.remove('panning');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
 
   // Popovers (Notes & Chart Guide)
   const togglePop = (popId, otherId) => {
@@ -1551,27 +1615,46 @@ async function bestPort() {
   }
 }
 
+function cadLegend(r, includeInternal = false) {
+  const cp = r.crossover_placement;
+  const items = [
+    [COL.woofer, 'woofer'],
+    [COL.mid, includeInternal && r.chamber ? 'mid & chamber' : 'mid'],
+    [COL.tweeter, 'tweeter'],
+    [COL.port, 'port'],
+  ];
+  if (includeInternal && r.damping?.lining_mm) items.push(['var(--cad-wool-stroke)', 'damping']);
+  if (cp?.boards?.length) {
+    items.push([COL.xo, 'crossover board']);
+    if (!cp.all_ok) items.push(['var(--bad)', 'collision']);
+  }
+  const span = includeInternal ? ' style="grid-column:1 / -1"' : '';
+  return `<div class="vlegend"${span}>${items.map(([c, lbl]) => `<span><i style="background:${c}"></i>${lbl}</span>`).join('')}</div>`;
+}
+
 function renderViews(r) {
   const host = $('#t-views');
   if (!host || !r) return;
   const cadBody = host.closest('.wb-cad-body');
-  const hostW = host.clientWidth || cadBody?.clientWidth || 440;
+  const hostW = cadBody?.clientWidth || host.clientWidth || 440;
   const hostH = cadBody?.clientHeight || 520;
   const aspect = (r.geometry.baffle_w + 46) / (r.geometry.baffle_h + 66);
   const maxByHeight = Math.max(170, (hostH - 58) * aspect);
   const sideBySide = hostW > 420 && maxByHeight < hostW * 0.54;
   const maxByWidth = sideBySide ? (hostW - 26) * 0.57 : (hostW - 20);
-  const pxW = Math.max(170, Math.min(380, maxByWidth, maxByHeight));
+  const basePxW = Math.max(170, Math.min(380, maxByWidth, maxByHeight));
+  const z = state.cadZoom.front ?? 1;
+  const pxW = Math.round(basePxW * z);
   const opts = { clear: $('#v-clear').checked, bolts: $('#v-bolts').checked };
 
   const svgs = r.system === 'sub'
-    ? [frontSVG(r, false, true, Math.min(340, pxW * 1.1), opts)]
+    ? [frontSVG(r, false, true, Math.round(Math.min(340, basePxW * 1.1) * z), opts)]
     : sideBySide
-      ? [frontSVG(r, false, true, pxW, opts), frontSVG(r, true, false, pxW * 0.66, opts)]
+      ? [frontSVG(r, false, true, pxW, opts), frontSVG(r, true, false, Math.round(pxW * 0.66), opts)]
       : [frontSVG(r, false, true, pxW, opts)];
 
-  host.innerHTML = svgs.map((s) => `<div class="view">${uniq(s)}</div>`).join('')
-    + `<div class="vlegend"><span><i style="background:${COL.woofer}"></i>woofer</span><span><i style="background:${COL.mid}"></i>mid</span><span><i style="background:${COL.tweeter}"></i>tweeter</span><span><i style="background:${COL.port}"></i>port</span></div>`;
+  host.classList.toggle('is-zoomed', z > 1.001);
+  host.innerHTML = svgs.map((s) => `<div class="view">${uniq(s)}</div>`).join('') + cadLegend(r, false);
   enableDrag(host.querySelector('svg[data-front="L"]'), r);
 }
 
@@ -1582,11 +1665,25 @@ function renderSections(r) {
   const g = r.geometry;
   const Dp = g.int_d + g.back_t + g.baffle_t;
   const hostW = host.clientWidth || 380;
-  const colW = Math.max(150, Math.min(280, Math.floor((hostW - 26) / 2)));
-  const wideW = Math.max(200, Math.min(360, hostW - 24));
+  const z = state.cadZoom.sections ?? 1;
+  const colW = Math.round(Math.max(150, Math.min(280, Math.floor((hostW - 26) / 2))) * z);
+  const wideW = Math.round(Math.max(200, Math.min(360, hostW - 24)) * z);
+  const zCls = z > 1.001 ? ' is-zoomed' : '';
+  const cp = r.crossover_placement;
+  let xoBanner = '';
+  if (cp?.boards?.length) {
+    const desc = cp.boards.map((b) => {
+      const clr = b.port_clearance_mm != null ? `, ${fmt(b.port_clearance_mm, 0)} mm clear of port` : '';
+      return `<b>${esc(b.name)}</b> → ${esc(b.wall_label)} (${fmt(b.board_w, 0)}×${fmt(b.board_h, 0)}×${fmt(b.stack_z_mm, 0)} mm${clr})`;
+    }).join(' · ');
+    const cls = cp.all_ok ? 'ok' : 'warn';
+    xoBanner = `<div class="sec-card span-2"><div class="alert ${cls}" style="margin:0;font-size:11.5px"><b>Best crossover placement:</b> ${desc} · displaces <b>${fmt(cp.volume_pcb_L, 2)} L</b> PCB (${fmt(cp.volume_ply_L, 2)} L 9 mm ply). ${cp.damping_note ? esc(cp.damping_note) : ''}</div></div>`;
+  }
   host.innerHTML = [
-    `<div class="sec-card"><div class="sec-cap">3D · ${fmt(g.baffle_w, 0)} × ${fmt(g.baffle_h, 0)} × ${fmt(Dp, 0)} mm</div>${uniq(isoSVG(r, colW, false))}</div>`,
-    `<div class="sec-card"><div class="sec-cap">Side Section (front ←)</div>${uniq(sideSVG(r, colW, false))}</div>`,
-    `<div class="sec-card span-2"><div class="sec-cap">Top Section, Left Speaker (front ↓)</div>${uniq(topSVG(r, wideW, false))}</div>`,
+    xoBanner,
+    cadLegend(r, true),
+    `<div class="sec-card${zCls}"><div class="sec-cap">3D · ${fmt(g.baffle_w, 0)} × ${fmt(g.baffle_h, 0)} × ${fmt(Dp, 0)} mm</div><div class="sec-vp">${uniq(isoSVG(r, colW, false))}</div></div>`,
+    `<div class="sec-card${zCls}"><div class="sec-cap">Side Section (front ←)</div><div class="sec-vp">${uniq(sideSVG(r, colW, false))}</div></div>`,
+    `<div class="sec-card span-2${zCls}"><div class="sec-cap">Top Section, Left Speaker (front ↓)</div><div class="sec-vp">${uniq(topSVG(r, wideW, false))}</div></div>`,
   ].join('');
 }
