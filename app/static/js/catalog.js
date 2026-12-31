@@ -1,5 +1,5 @@
 /* Driver catalog loading, dropdown population, unified Catalog/Replacements modal, and Driver Specs modal. */
-import { $, $$, actions, api, esc, fmt, kv, markChange, resetXo, setStatus, state } from './state.js';
+import { $, $$, actions, api, esc, fmt, kv, markChange, resetXo, safeUrl, setStatus, state } from './state.js';
 
 const SLOT_ROLES = {
   woofer: ['woofer', 'midwoofer', 'subwoofer'],
@@ -100,7 +100,7 @@ export function fillDriverSelect(selectEl) {
     if (d.price_eur > 0) priceTag = ` · €${fmt(d.price_eur, 0)}`;
     else if (d.shop?.url) priceTag = ' · EU shop';
     const stockTag = d.in_stock === false ? ' (out)' : '';
-    return `<option value="${d.id}">${esc(d.brand)} ${esc(d.model)} · ${sizeLabel(d)}${priceTag}${stockTag}</option>`;
+    return `<option value="${esc(d.id)}">${esc(d.brand)} ${esc(d.model)} · ${sizeLabel(d)}${priceTag}${stockTag}</option>`;
   };
 
   const priced = matching.filter((d) => d.price_eur > 0);
@@ -279,17 +279,39 @@ async function loadReplacements(driverId) {
 }
 
 function renderShopStatusHtml(shopUrl, price, inStock, emptyText, checkAttr) {
-  const link = shopUrl ? `<a href="${shopUrl}" target="_blank" rel="noopener">EU shop</a> ` : '';
+  const href = safeUrl(shopUrl);
+  const link = href ? `<a href="${href}" target="_blank" rel="noopener">EU shop</a> ` : '';
   if (price > 0) {
     const stockBadge = inStock === false
       ? '<span class="tag warn">out</span>'
       : '<span class="tag ok">in stock</span>';
     return `${link}<b>€${fmt(price, 2)}</b> ${stockBadge}`;
   }
-  if (shopUrl) {
-    return `${link}<button class="mini" ${checkAttr}="${esc(shopUrl)}">Check €</button>`;
+  if (href) {
+    return `${link}<button class="mini" ${checkAttr}="${href}">Check €</button>`;
   }
   return `<span class="muted">${emptyText}</span>`;
+}
+
+async function measurementChanged(d, label) {
+  await loadDrivers();
+  if (!Object.values(state.design.drivers).some((slot) => slot?.id === d.id)) return;
+  markChange(label);
+  state.xoTunedKey = null;
+  actions.simulate(0);
+}
+
+async function showMeasurementChecks(d) {
+  const { checks, frd } = await api(`/api/drivers/${encodeURIComponent(d.id)}/measurements`);
+  const host = $('#dd-checks');
+  if (!host) return;
+  if (frd) {
+    $('#dd-setup').value = frd.setup || 'infinite_baffle';
+    $('#dd-setup').disabled = true; // belongs to the loaded file: remove it to choose again
+  }
+  host.innerHTML = Object.entries(checks).flatMap(([kind, found]) => found.map((x) => (
+    `<div class="alert ${x.level}">${kind.toUpperCase()}: ${esc(x.msg)}</div>`
+  ))).join('');
 }
 
 export function openDriverDetail(driverId) {
@@ -355,8 +377,29 @@ export function openDriverDetail(driverId) {
     ${d.notes ? `<p class="hint mt">${esc(d.notes)}</p>` : ''}
     <div class="dd-box mt rw-only">
       <h4>Measured response / impedance (FRD / ZMA)</h4>
-      <div class="row-btns" style="margin:0">${measButtons}</div>
+      <div class="row-btns" style="margin:0">
+        <label>FRD was measured
+          <select id="dd-setup">
+            <option value="infinite_baffle">on a large flat wall (datasheet style)</option>
+            <option value="in_cabinet">in this finished cabinet</option>
+          </select>
+        </label>
+        ${measButtons}
+      </div>
+      <div id="dd-checks"></div>
+      <details class="adv"><summary>How to measure with REW (free) and a calibrated microphone</summary>
+        <ol class="hint">
+          <li>Mount all drivers in the finished cabinet. Connect the amplifier straight to one driver, without a crossover.</li>
+          <li>Put the cabinet far from walls, on a stand. Microphone 1 m in front, at tweeter height. Keep it there for every driver.</li>
+          <li>Tweeter: start very quiet and sweep only from 1 kHz up. Low notes destroy it.</li>
+          <li>Set the level to 2.83 V at the driver, or scale the curve afterwards so that it is right for 2.83 V at 1 m.</li>
+          <li>In REW set the IR window to about 4 ms on the right side, so the first reflection is cut off. The curve is then valid above roughly 300 Hz; below that the box calculation is used for the woofer.</li>
+          <li>File → Export → Export measurement as text, with phase, 1/24 octave smoothing or finer. Upload it here as FRD.</li>
+          <li>Impedance: measure with a jig (REW impedance mode) or DATS and upload it as ZMA. Passive crossovers need this most.</li>
+        </ol>
+      </details>
     </div>`;
+  if (d.measured?.length) showMeasurementChecks(d);
 
   const chkBtn = $('#dd-chk-url');
   if (chkBtn) {
@@ -401,9 +444,9 @@ export function openDriverDetail(driverId) {
             text: await file.text(),
             filename: file.name,
             source: 'upload',
+            setup: $('#dd-setup').value,
           });
-          await loadDrivers();
-          actions.simulate(0);
+          await measurementChanged(d, `${kind.toUpperCase()} for ${d.model} uploaded`);
           openDriverDetail(d.id);
         } catch (err) {
           alert(err.message);
@@ -417,8 +460,7 @@ export function openDriverDetail(driverId) {
     btn.onclick = async () => {
       const kind = btn.dataset.ddMdel;
       await api(`/api/drivers/${encodeURIComponent(d.id)}/measurements/${kind}`, undefined, false, 'DELETE');
-      await loadDrivers();
-      actions.simulate(0);
+      await measurementChanged(d, `${kind.toUpperCase()} for ${d.model} removed`);
       openDriverDetail(d.id);
     };
   });
@@ -451,21 +493,21 @@ function renderCatalogCard(driver, extra = {}) {
   const summary = extra.notes ? extra.notes.map(esc).join(' · ') : driverSpecLine(driver);
   const priceHtml = renderShopStatusHtml(shopUrl, price, stock, 'no EU price', 'data-chk-url');
   const replaceBtn = state.dbMode === 'browse'
-    ? `<button class="mini" data-rep="${driver.id}">Replace</button>`
+    ? `<button class="mini" data-rep="${esc(driver.id)}">Replace</button>`
     : '';
   const selectLabel = state.pickSlot || state.dbMode === 'replace' ? 'Select' : 'Use';
   const selectHtml = isCur
     ? '<span class="tag ok">✓ In use</span>'
-    : `<button class="primary mini" data-pick="${driver.id}">${selectLabel}</button>`;
+    : `<button class="primary mini" data-pick="${esc(driver.id)}">${selectLabel}</button>`;
 
   return `
-    <div class="rep-card ${isCur ? 'cur' : ''}" data-card-id="${driver.id}">
+    <div class="rep-card ${isCur ? 'cur' : ''}" data-card-id="${esc(driver.id)}">
       <div class="r1"><span>${esc(driver.brand)} ${esc(driver.model)}</span>${badge}</div>
       <div class="rep-notes">${summary}</div>
       <div class="rep-foot">
         <span>${priceHtml}</span>
         <span>
-          <button class="mini" data-det="${driver.id}">Specs</button>
+          <button class="mini" data-det="${esc(driver.id)}">Specs</button>
           ${replaceBtn}
           ${selectHtml}
         </span>

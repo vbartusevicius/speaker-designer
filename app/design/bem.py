@@ -21,7 +21,25 @@ from bempp.api.operators.potential import helmholtz as hpot
 
 bempp.api.DEFAULT_DEVICE_INTERFACE = "numba"
 RHO, C = 1.204, 343.0
-JOBS: dict = {}
+JOBS: dict[str, dict] = {}
+KEPT_JOBS = 10
+MAX_ELEMENTS = 6000  # dense matrices grow with the square: about 0.4 GB here
+_START_LOCK = threading.Lock()
+
+
+class BemBusy(RuntimeError):
+    """A calculation is already running: one at a time keeps memory bounded."""
+
+
+def element_m(freq: float) -> float:
+    return round(min(0.05, C / freq / 6.0), 3)
+
+
+def _require_affordable(req: dict) -> None:
+    w, h, d = req["box"]["w"], req["box"]["h"], req["box"]["d"]
+    elements = 4 * (w * h + w * d + h * d) / element_m(max(req["freqs"])) ** 2
+    if elements > MAX_ELEMENTS:
+        raise ValueError(f"This cabinet is too large for the BEM check ({elements:.0f} mesh elements, limit {MAX_ELEMENTS})")
 
 
 def dense(op):
@@ -89,8 +107,7 @@ def solve(req: dict, progress=None):
     t0 = time.time()
     for n, f in enumerate(freqs):
         k = 2 * math.pi * f / C
-        h = min(0.05, C / f / 6.0)
-        h = round(h, 3)
+        h = element_m(f)
         if h not in grids:
             grids[h] = box_grid(W, H, D, h)
         grid, front = grids[h]
@@ -128,13 +145,15 @@ def solve(req: dict, progress=None):
             "seconds": round(time.time() - t0, 1)}
 
 
-def health():
-    return {"ok": True, "bempp": bempp.api.__version__ if hasattr(bempp.api, "__version__") else "bempp-cl"}
-
-
 def start(req: dict):
+    _require_affordable(req)
     jid = uuid.uuid4().hex[:10]
-    JOBS[jid] = {"status": "running", "done": 0, "total": len(req["freqs"])}
+    with _START_LOCK:
+        if any(j["status"] == "running" for j in JOBS.values()):
+            raise BemBusy("A BEM calculation is already running on this server - try again in a few minutes.")
+        for old in list(JOBS)[:-(KEPT_JOBS - 1)]:
+            del JOBS[old]
+        JOBS[jid] = {"status": "running", "done": 0, "total": len(req["freqs"])}
 
     def work():
         try:
@@ -151,24 +170,3 @@ def status(jid: str):
     if jid not in JOBS:
         raise KeyError("unknown BEM job")
     return JOBS[jid]
-
-
-def selftest():
-    """Pulsating sphere check of the formulation: p(r) = rho c v (ka/(ka+i))... evaluated numerically."""
-    grid = bempp.api.shapes.regular_sphere(3)
-    a, f = 1.0, 100.0
-    k = 2 * math.pi * f / C
-    p1 = bempp.api.function_space(grid, "P", 1)
-    dp0 = bempp.api.function_space(grid, "DP", 0)
-    eta = 1j / k
-    lhs = 0.5 * sparse.identity(p1, p1, p1) - helmholtz.double_layer(p1, p1, p1, k) + eta * helmholtz.hypersingular(p1, p1, p1, k)
-    rhs = -1 * helmholtz.single_layer(dp0, p1, p1, k) - eta * (0.5 * sparse.identity(dp0, p1, p1) + helmholtz.adjoint_double_layer(dp0, p1, p1, k))
-    g = np.full(grid.number_of_elements, 1j * 2 * math.pi * f * RHO * 1.0)
-    pc = np.linalg.solve(dense(lhs), dense(rhs) @ g)
-    pt = np.array([[5.0], [0.0], [0.0]])
-    p = (hpot.double_layer(p1, pt, k).evaluate(bempp.api.GridFunction(p1, coefficients=pc))
-         - hpot.single_layer(dp0, pt, k).evaluate(bempp.api.GridFunction(dp0, coefficients=g))).ravel()[0]
-    # analytic pulsating sphere, e^{-iwt}: p = rho c v a/r * (-ika)/(1 - ika) e^{ik(r-a)}
-    r = 5.0
-    exact = RHO * C * 1.0 * a / r * (-1j * k * a) / (1 - 1j * k * a) * np.exp(1j * k * (r - a))
-    return {"bem": [p.real, p.imag], "exact": [exact.real, exact.imag], "rel_error": float(abs(p - exact) / abs(exact))}

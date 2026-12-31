@@ -9,6 +9,7 @@ import numpy as np
 from ..physics.constants import PORT_VELOCITY_LIMIT, PORT_VELOCITY_LIMIT_FLARED
 from ..physics.enclosure import Box, freq_axis, simulate
 from ..physics.port import FLARED_KITS, STANDARD_TUBES, acoustic_length_mm, eq_diameter_mm, pipe_resonance_hz, port_length_mm
+from .utils import bounded
 
 
 def design_port(woofer, n: int, g, net_L: float, fb: float, cfg: dict,
@@ -18,12 +19,14 @@ def design_port(woofer, n: int, g, net_L: float, fb: float, cfg: dict,
     limit = PORT_VELOCITY_LIMIT_FLARED if flared else PORT_VELOCITY_LIMIT
     wall = float(cfg.get("wall_mm", 3.0))
     shape = cfg.get("shape", "round")
+    if shape == "slot" and loc != "front":
+        raise ValueError(f"A slot port can only go on the front baffle, not {loc}: choose a round port or the front")
     vb_eff = net_L * (1 + 0.2 * fill)
     f = freq_axis(10, 400, 160)
     v_design = math.sqrt(design_power_w * (woofer.Re / n))
     space = {"front": g.int_d, "rear": g.int_d, "bottom": g.int_h}.get(loc, g.int_d)
     cands = []
-    counts: list[int] = [int(cfg["count"])] if cfg.get("count") else [1, 2]
+    counts: list[int] = [int(bounded("port count", cfg["count"], 1, 4))] if cfg.get("count") else [1, 2]
     geo: list[tuple[int, float, float, float, dict | None]]
     h = float(cfg.get("slot_h_mm", 40.0))
     if shape == "slot":
@@ -75,12 +78,16 @@ def design_port(woofer, n: int, g, net_L: float, fb: float, cfg: dict,
     return min(fit, key=lambda c: c["vel_peak_ms"]) if fit else min(cands, key=lambda c: c["length_mm"] - c["max_len_mm"])
 
 
+def _port_kinds(cfg: dict) -> list[dict[str, Any]]:
+    kinds: list[dict[str, Any]] = [{"shape": "round", "flared": False}, {"shape": "round", "flared": True}]
+    return kinds + ([{"shape": "slot"}] if cfg.get("location", "front") == "front" else [])
+
+
 def best_auto_port(woofer, n: int, g, net_L: float, fb: float, cfg: dict, design_power_w: float, fill: float) -> dict:
     """Compare round pipe, flared kit, and slot when port shape is 'auto'."""
     if cfg.get("shape", "round") != "auto":
         return design_port(woofer, n, g, net_L, fb, cfg, design_power_w, fill)
-    opts = [design_port(woofer, n, g, net_L, fb, {**cfg, **o}, design_power_w, fill)
-            for o in ({"shape": "round", "flared": False}, {"shape": "round", "flared": True}, {"shape": "slot"})]
+    opts = [design_port(woofer, n, g, net_L, fb, {**cfg, **o}, design_power_w, fill) for o in _port_kinds(cfg)]
     ok = [o for o in opts if o["fits"]] or opts
     return min(ok, key=lambda o: o["vel_peak_ms"] / o["vel_limit_ms"])
 
@@ -129,7 +136,7 @@ def port_options(design: dict) -> list[dict]:
         return []
     fb, net = d["box"]["fb"], ctx.box.Vb_L
     out = []
-    for cfg in ({"shape": "round", "flared": False}, {"shape": "round", "flared": True}, {"shape": "slot"}):
+    for cfg in _port_kinds(d["box"]["port"]):
         base = {**d["box"]["port"], **cfg, "d_mm": None, "count": None, "slot_w_mm": None}
         out += design_port(W, ctx.n, g, net, fb, base, d["sim"]["design_power_w"], g.fill, return_all=True)
     return sorted((c for c in out if c["fits"] and not c["too_short"]), key=lambda c: c["vel_peak_ms"])[:12]

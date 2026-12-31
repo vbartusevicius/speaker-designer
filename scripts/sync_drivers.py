@@ -59,6 +59,14 @@ def map_role(d: dict) -> str | None:
     return None
 
 
+def electrical_q(d: dict) -> float:
+    """Published Qes, or the value that gives the published Qts (1/Qts = 1/Qms + 1/Qes)."""
+    qts, qms = float(d.get("qts") or 0.5), float(d.get("qms") or 3.0)
+    if d.get("qes"):
+        return float(d["qes"])
+    return qts * qms / (qms - qts) if qms > qts else qts
+
+
 def load_soundimports_slugs() -> list[tuple[str, str, str]]:
     sm = fetch_text(SOUNDIMPORTS_SITEMAP)
     locs = re.findall(r"<loc>([^<]+)</loc>", sm)
@@ -151,7 +159,7 @@ def sync_catalog(dry_run: bool = False) -> tuple[int, int]:
             "Le_mH": round(float(d.get("le_mh") or (0.05 if role == "tweeter" else 0.5)), 3),
             "Fs": round(float(fs), 1),
             "Qms": round(float(d.get("qms") or 3.0), 2),
-            "Qes": round(float(d.get("qes") or (d.get("qts") or 0.5)), 3),
+            "Qes": round(electrical_q(d), 3),
             "Qts": round(float(d.get("qts") or 0.5), 3),
             "Vas_L": round(float(d.get("vas_liters") or 0.0), 2) if role != "tweeter" else None,
             "Sd_cm2": round(float(sd), 1),
@@ -213,14 +221,16 @@ def sync_curated_prices(delay: float = 2.0, dry_run: bool = False) -> tuple[int,
             html = fetch_text(url, timeout=15.0)
             quote = parse_shop_html(url, html)
             if quote:
-                d["price_eur"] = quote.price_eur
-                d["shop"]["price_eur"] = quote.price_eur
-                d["shop"]["in_stock"] = quote.in_stock
-                d["shop"]["checked"] = quote.checked[:7]
+                d["price_eur"] = quote["price_eur"]
+                d["shop"]["price_eur"] = quote["price_eur"]
+                d["shop"]["in_stock"] = quote["in_stock"]
+                d["shop"]["checked"] = quote["checked"][:7]
                 updated += 1
             else:
+                print(f"no price found: {url}", file=sys.stderr)
                 failed += 1
-        except Exception:
+        except (OSError, ValueError) as e:
+            print(f"price failed: {url}: {e}", file=sys.stderr)
             failed += 1
         time.sleep(delay)
     if not dry_run and updated:

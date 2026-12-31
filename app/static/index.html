@@ -243,6 +243,8 @@
       <div class="band-strip">
         <div id="wb-band-chips" class="band-chips fr-only"></div>
         <span id="t-xo-pill" class="pill fr-only"></span>
+        <span id="t-basis-pill" class="pill fr-only"></span>
+        <button type="button" class="mini fr-only" id="btn-spread" aria-pressed="false" title="Simulates 40 copies of this speaker with normal driver and part differences and draws the range">Build spread</button>
         <span class="spacer"></span>
         <label class="power-scrub" title="Scrub test power to stress-test port air speed and cone excursion live">
           <span>Power</span>
@@ -279,6 +281,7 @@
               <button type="button" data-sec="box" class="fr-only"><span>Box F3</span><b id="sec-val-box">—</b></button>
               <button type="button" data-sec="gd"><span>Delay</span><b id="sec-val-gd">—</b></button>
               <button type="button" data-sec="diff" class="fr-only"><span>Diff</span><b id="sec-val-diff">—</b></button>
+              <button type="button" data-sec="offaxis" class="fr-only" title="Sound beside the listening seat and in the room"><span>Off-axis</span><b id="sec-val-offaxis">—</b></button>
             </div>
           </div>
           <div class="sec-chart-wrap">
@@ -302,6 +305,7 @@
           <button data-chart="maxspl" title="Maximum SPL">Max <span id="fs-val-maxspl"></span></button>
           <button data-chart="gd" title="Group delay">GD <span id="fs-val-gd"></span></button>
           <button data-chart="diff" class="fr-only" title="Baffle diffraction">Diff <span id="fs-val-diff"></span></button>
+          <button data-chart="offaxis" class="fr-only" title="Sound beside the listening seat and in the room">Off-axis</button>
         </div>
       </div>
     </div>
@@ -498,9 +502,28 @@
           <button data-dl="dxf">All panels (DXF)</button>
           <button data-dl="cutlist">Cut list (CSV)</button>
           <button data-dl="build">Build sheet (MD)</button>
+          <button data-dl="cnc_note">CNC order note (MD)</button>
         </div>
       </div>
       <details class="adv"><summary>DXF layers &amp; machining notes</summary><p class="hint"><code>OUTLINE</code> profile · <code>CUT_THROUGH</code> holes · <code>POCKET_x.xMM</code> flush rebates · <code>DRILL_x.xMM</code> pilot holes · <code>CHAMFER_REAR</code> 45° rear relief. SVGs are 1:1.</p></details>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Sheet layout</h2>
+        <div class="row-btns">
+          <label>Sheet
+            <select id="sheet-size">
+              <option value="2440x1220">2440 × 1220 mm</option>
+              <option value="2800x2070">2800 × 2070 mm</option>
+              <option value="3050x1220">3050 × 1220 mm</option>
+              <option value="1220x610">1220 × 610 mm</option>
+            </select>
+          </label>
+          <label>Saw cut <input type="number" id="sheet-kerf" min="0" max="20" step="0.1" value="4" style="width:64px"> mm</label>
+          <label><input type="checkbox" id="sheet-grain"> Keep grain direction (plywood)</label>
+        </div>
+      </div>
+      <div id="b-sheets"></div>
     </div>
     <div class="card"><h2>Panels</h2><div id="b-parts" class="parts"></div></div>
   </div>

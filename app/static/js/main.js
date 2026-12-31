@@ -1,6 +1,6 @@
 /* App entrypoint: initialization, step routing, input binding, simulation loop, and resize handling. */
 import {
-  $, $$, HELP, STEPS, actions, api, deepMerge, download, esc, getPath, initGlossary, isSub,
+  $, $$, HELP, STEPS, actions, api, deepMerge, download, esc, getPath, initGlossary, isSub, keepPortBuildable,
   markChange, persist, resetXo, setPath, state, store,
 } from './state.js';
 import { initDb, loadDrivers } from './catalog.js';
@@ -80,6 +80,9 @@ function bindInputs() {
       } else {
         setPath(state.design, path, val);
       }
+      if (path === 'box.port.shape' || path === 'box.port.location') {
+        keepPortBuildable(state.design.box.port, path.split('.').pop());
+      }
 
       if (path.startsWith('drivers.') || path.startsWith('cabinet.') || path === 'layout.style' || path === 'layout.min_web_mm') {
         state.design.layout.positions = null;
@@ -138,6 +141,7 @@ export function simulate(delay = 150) {
 
 export async function runSimulate() {
   const seq = ++simSeq;
+  keepPortBuildable(state.design.box.port); // designs saved before this rule existed
   try {
     const endpoint = isSub() ? '/api/sub/simulate' : '/api/simulate';
     const result = await api(endpoint, state.design);

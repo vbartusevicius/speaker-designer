@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -11,15 +12,27 @@ from ..physics import crossover as xo
 from ..physics.alignments import choose_box_alignment, optimise_vented, sealed_metrics
 from ..physics.baffle import baffle_step_f3, diffraction
 from ..physics.constants import C, PORT_VELOCITY_LIMIT, PORT_VELOCITY_LIMIT_FLARED
+from ..physics.driver import Driver
 from ..physics.enclosure import Box, bass_metrics, freq_axis, group_delay_ms, simulate, simulate_closed
-from . import drivers_db
+from . import drivers_db, dsp
 from . import measurements as meas
 from . import xoboard
 from .cabinet import DEFAULT_FIT, chamber_for, damping_plan, geometry, volume_budget
 from .layout import auto_layout, chamber_collisions, clearances, place_front_ports, repair_chamber, validate_layout
 from .models import ResolvedContext
 from .ports import bottom_port_positions, design_port
-from .utils import band_median, deep_merge, mag_db, round_nested, smooth_db, spl_db
+from .utils import band_median, bounded, deep_merge, mag_db, round_nested, smooth_db, spl_db
+
+MAX_POINTS = 2000
+
+
+@dataclass(frozen=True)
+class Variant:
+    """The same speaker built with other samples of its drivers and crossover parts."""
+
+    drivers: dict[str, Driver]
+    networks: dict[str, list]
+
 
 DEFAULT_DESIGN: dict[str, Any] = {
     "name": "Living-room 3-way",
@@ -125,7 +138,7 @@ def _place_ports(g, pos: dict, W, M, T, chamber, port: dict | None, min_web: flo
     if port and port["location"] in ("front", "rear") and port["shape"] == "round":
         if len(pos.get("port", [])) != port["count"]:
             occ = pos if port["location"] == "front" else {"woofer": [], "tweeter": None}
-            pos["port"] = place_front_ports(g, occ, W, M, T, port, port["count"], "left", min_web)
+            pos["port"] = place_front_ports(g, occ, W, M, T, port, port["count"], min_web)
             if len(pos["port"]) < port["count"]:
                 warnings.append(f"No free space for the {port['location']} port(s): use a slot, bottom or rear port.")
     elif port and port["location"] == "bottom":
@@ -161,7 +174,7 @@ def resolve(design: dict[str, Any]) -> ResolvedContext:
     notes: list[str] = []
     dv = d["drivers"]
     W = drivers_db.get(dv["woofer"]["id"])
-    n = int(dv["woofer"].get("count") or 1)
+    n = int(bounded("woofer count", dv["woofer"].get("count") or 1, 1, 4))
     M = drivers_db.get((dv.get("mid") or {}).get("id"))
     T = drivers_db.get(dv["tweeter"]["id"])
     assert W is not None and T is not None
@@ -175,7 +188,7 @@ def resolve(design: dict[str, Any]) -> ResolvedContext:
     auto_placed = not pos
     min_web = float(lay.get("min_web_mm") or 10)
     if not pos:
-        al = auto_layout(g, W, n, M, T, lay.get("style", "auto"), "left", min_web)
+        al = auto_layout(g, W, n, M, T, lay.get("style", "auto"), min_web)
         pos = al["positions"]
         if pos is None:
             raise ValueError("Drivers do not fit on the baffle: " + "; ".join(i["msg"] for i in al["issues"]))
@@ -215,16 +228,18 @@ def resolve(design: dict[str, Any]) -> ResolvedContext:
 
 
 def _apply_measurements(d: dict[str, Any], box: Box, f: np.ndarray, vin: float,
-                        driver_sims: tuple[tuple[str, Any, Any], ...]) -> dict[str, list[str]]:
+                        driver_sims: tuple[tuple[str, Any, Any, np.ndarray | None], ...]) -> dict[str, list[str]]:
     measured: dict[str, list[str]] = {}
     n = int(d["drivers"]["woofer"].get("count") or 1)
-    for role, drv, sim in driver_sims:
+    for role, drv, sim, baffle in driver_sims:
         if drv is None or sim is None:
             continue
         frd, zma = meas.load(drv.id, "frd"), meas.load(drv.id, "zma")
         used: list[str] = []
         if frd:
-            p_m = meas.response(frd, f, vin)
+            p_m = meas.response(frd, f, vin, meas.timing_band(role))
+            if frd.get("meta", {}).get("setup") == "in_cabinet" and baffle is not None:
+                p_m = p_m / np.where(np.abs(baffle) > 0.1, baffle, 0.1)  # the simulation adds the baffle effect again
             if role == "woofer":
                 p_m = meas.merge_low(sim.p, p_m * n, f, max(200.0, 3 * (box.fb or 0)))
             sim.p = p_m
@@ -243,7 +258,7 @@ def _apply_measurements(d: dict[str, Any], box: Box, f: np.ndarray, vin: float,
 
 
 def _build_networks(ways: list[dict[str, Any]], xc: dict[str, Any], f: np.ndarray, n: int,
-                    f_lo_x: float) -> tuple[dict[str, Any], dict[str, Any]]:
+                    f_lo_x: float, built: dict[str, list]) -> tuple[dict[str, Any], dict[str, Any]]:
     parts: dict[str, Any] = {}
     networks: dict[str, Any] = {}
     for w in ways:
@@ -278,18 +293,26 @@ def _build_networks(ways: list[dict[str, Any]], xc: dict[str, Any], f: np.ndarra
             r_design = 1.1 * re_tot if use_z else float(np.abs(np.interp(float(lo or hi or 1000.0), f, np.abs(w["sim"].zin))))
             br = xo.build_passive(w["role"], lo, hi, r_design, re_tot, drv.Le_mH / (n if w["role"] == "woofer" else 1),
                                   w["atten"], xc["kind"], use_z)
-            h, zin = xo.ladder(br["network"], w["sim"].zin, f)
-            networks[w["role"]] = br["network"]
+            network = built.get(w["role"], br["network"])
+            h, zin = xo.ladder(network, w["sim"].zin, f)
+            networks[w["role"]] = network
             w["H"], w["zsys"] = h, zin
             parts[w["role"]] = {"R_design_ohm": round(r_design, 2), "parts": br["parts"], "schematic": br["schematic"]}
     return parts, networks
 
 
-def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
+def simulate_design(design: dict[str, Any], variant: Variant | None = None) -> dict[str, Any]:
+    return simulate_ways(design, variant)[0]
+
+
+def simulate_ways(design: dict[str, Any], variant: Variant | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The design result, plus each way's driver, half-space response and filter for off-axis sums."""
     ctx = resolve(design)
+    if variant:
+        ctx = replace(ctx, W=variant.drivers["woofer"], M=variant.drivers.get("mid"), T=variant.drivers["tweeter"])
     d, W, n, M, T, g, box = ctx.design, ctx.W, ctx.n, ctx.M, ctx.T, ctx.g, ctx.box
     s, xc = d["sim"], d["crossover"]
-    f = freq_axis(s["fmin"], s["fmax"], int(s["points"]))
+    f = freq_axis(s["fmin"], s["fmax"], int(bounded("sim.points", s["points"], 20, MAX_POINTS)))
     vin = float(s["vin"])
     warnings = list(ctx.warnings)
 
@@ -297,7 +320,6 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
     sm = simulate(M, Box("sealed", ctx.chamber["Vb_L"], fill=0.8), f, vin) if (M and ctx.chamber) else (
         simulate_closed(M, f, vin) if M else None)
     st = simulate_closed(T, f, vin)
-    measured = _apply_measurements(d, box, f, vin, (("woofer", W, sw), ("mid", M, sm), ("tweeter", T, st)))
 
     pos = d["layout"]["positions"]
     ext = s["baffle_extend_mm"]
@@ -329,11 +351,12 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
         return tot / len(places), dif / len(places)
 
     aw, dw = acoustic(W, pos["woofer"], 0.33 * W.depth_mm, [f"woofer{i + 1}" for i in range(len(pos["woofer"]))])
+    am, dm = acoustic(M, [pos["mid"]], 0.33 * M.depth_mm, ["mid"]) if M else (None, None)
+    at_, dt = acoustic(T, [pos["tweeter"]], 0.0, ["tweeter"])
+    measured = _apply_measurements(d, box, f, vin, (("woofer", W, sw, dw), ("mid", M, sm, dm), ("tweeter", T, st, dt)))
     ways = [{"role": "woofer", "drv": W, "sim": sw, "a": sw.p_per_volt * aw, "dif": dw}]
     if M and sm is not None:
-        am, dm = acoustic(M, [pos["mid"]], 0.33 * M.depth_mm, ["mid"])
         ways.append({"role": "mid", "drv": M, "sim": sm, "a": sm.p_per_volt * am, "dif": dm})
-    at_, dt = acoustic(T, [pos["tweeter"]], 0.0, ["tweeter"])
     ways.append({"role": "tweeter", "drv": T, "sim": st, "a": st.p_per_volt * at_, "dif": dt})
 
     bm = bass_metrics(sw, W)
@@ -348,7 +371,7 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
     for w in ways:
         w["atten"] = float(user_lv.get(w["role"], round(w["level"] - target, 1)))
 
-    parts, networks = _build_networks(ways, xc, f, n, f_lo_x)
+    parts, networks = _build_networks(ways, xc, f, n, f_lo_x, variant.networks if variant else {})
     pol_cfg = xc.get("polarity") or {}
     choices_m = [pol_cfg["mid"]] if "mid" in pol_cfg else ([1, -1] if M else [1])
     choices_t = [pol_cfg["tweeter"]] if "tweeter" in pol_cfg else [1, -1]
@@ -424,7 +447,9 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {
         "design": d, "geometry": g.to_dict(), "volumes": ctx.volumes, "chamber": ctx.chamber,
         "damping": damping_plan(box.kind == "vented", ctx.port, bool(ctx.chamber)),
-        "clearances": ctx.clearances, "soldering": solder, "measured": measured, "_networks": networks,
+        "clearances": ctx.clearances, "soldering": solder, "measured": measured,
+        "confidence": meas.data_basis(measured, [w["role"] for w in ways], xc["mode"] == "passive"),
+        "_networks": networks,
         "bem": {"used": bem_used, "stale": bool(bem) and not bem_used, "f_max": bem["freqs"][-1] if bem is not None else None,
                 "polar": bem["pistons"] if bem is not None and bem_used else None, "freqs": bem["freqs"] if bem is not None and bem_used else None,
                 "angles": bem.get("angles") if bem is not None and bem_used else None},
@@ -433,8 +458,9 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
         "drivers": {"woofer": W.to_dict(), "mid": M.to_dict() if M else None, "tweeter": T.to_dict()},
         "layout_issues": ctx.layout_issues,
     }
-    if xc["mode"] == "passive":
-        xo_layout = xoboard.layout_crossover_boards(result, "auto")
+    result["dsp"] = dsp.settings(result)
+    if xc["mode"] == "passive" and not variant:
+        xo_layout = xoboard.layout_crossover_boards(result, "auto", route=False)
         if xo_layout.get("available"):
             p3d = xo_layout["placement_3d"]
             result["crossover_placement"] = {
@@ -452,4 +478,6 @@ def simulate_design(design: dict[str, Any]) -> dict[str, Any]:
             if not p3d["all_ok"]:
                 for msg in p3d["collisions"]:
                     warnings.append(f"Crossover board collision: {msg}")
-    return result
+    for w in ways:
+        w["polarity"] = pol[w["role"]]
+    return result, ways

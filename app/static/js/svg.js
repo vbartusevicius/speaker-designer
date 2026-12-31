@@ -597,7 +597,7 @@ function schematicInner(way, branch, drv, labels, T) {
   const bg = T.cadSchemBg;
   const els = (branch.schematic || []).map((e) => ({
     ...e,
-    label: e.label.replace(/ \(unwind[^)]*\)/, '').replace(' in parallel', ''),
+    label: e.label.replace(/ \((unwind|too small)[^)]*\)/, '').replace(' in parallel', ''),
   }));
   const step = 118;
   const top = 34;

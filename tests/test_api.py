@@ -292,7 +292,7 @@ def test_crossover_board_and_universal_pcb_exports():
     passive = {"crossover": {"mode": "passive"}}
     b = c.post("/api/xo/board", json=passive).json()
     assert b["available"] and b["board_w"] > 100 and b["board_h"] > 80
-    assert b["components"] and b["tracks"] and b["vias"] and "<svg" in b["pcb_svg"]
+    assert b["components"] and b["tracks"] and b["stats"]["pcb_ok"] and "<svg" in b["pcb_svg"]
     assert b["stats"]["copper_ok"] and b["stats"]["bass_amp_2oz"] >= 12.0
     assert b["stats"]["pth_count"] > 0 and b["stats"]["npth_count"] > 0
 
@@ -324,7 +324,7 @@ def test_crossover_board_and_universal_pcb_exports():
         assert "woofer_board/F_Cu.gtl" in zf.namelist() and "tweeter_board/Drill_NPTH.xln" in zf.namelist()
 
     kicad_res = c.post("/api/export/xo_kicad_pcb", json=passive)
-    assert kicad_res.status_code == 200 and "(kicad_pcb" in kicad_res.text and "(via " in kicad_res.text and "np_thru_hole" in kicad_res.text
+    assert kicad_res.status_code == 200 and "(kicad_pcb" in kicad_res.text and "(segment " in kicad_res.text and "np_thru_hole" in kicad_res.text
 
     # Per-driver board_idx export targets the specific branch board
     kicad_mid = c.post("/api/export/xo_kicad_pcb?split=per_driver&board_idx=1", json=passive)

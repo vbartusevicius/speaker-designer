@@ -1,6 +1,7 @@
 """FastAPI entrypoint using Pydantic request schemas, DriverRepository, SpeakerSystem, and ExportSpec registries."""
 from __future__ import annotations
 
+import logging
 import os
 import time
 from pathlib import Path
@@ -10,24 +11,31 @@ import plotly
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
-from .design import catalog, drivers_db, export, xoboard
+from .design import catalog, drivers_db, export, sheets, xoboard
 from .design import measurements as meas
 from .design.cabinet import DEFAULT_FIT, geometry
+from .design.confidence import spread
+from .design.landed import landed_cost
 from .design.layout import check_layout
+from .design.offaxis import off_axis
 from .design.optimizer import optimise
 from .design.ports import port_options
 from .design.potential import potential
 from .design.system import DEFAULT_DESIGN, bem_request, simulate_design
 from .design.systems import get_system
 from .design.tuner import maximize, tune
+from .physics.driver import Driver
 from .schemas import (
+    DriverCreateRequest,
     DriverImportRequest,
     FetchPricesRequest,
     LayoutCheckRequest,
     MeasurementUploadRequest,
     OptimizeRequest,
     ReverseRequest,
+    SheetPlanRequest,
     SubReverseRequest,
 )
 
@@ -35,13 +43,16 @@ STATIC = Path(__file__).parent / "static"
 PLOTLY_JS = Path(plotly.__file__).parent / "package_data" / "plotly.min.js"
 READ_ONLY = os.environ.get("READ_ONLY", "0") == "1"
 
+logger = logging.getLogger(__name__)
+
 app = FastAPI(title="Speaker Designer", version="1.0.0")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.exception_handler(ValueError)
 @app.exception_handler(KeyError)
-async def _bad_request(_: Request, exc: Exception) -> JSONResponse:
+async def _bad_request(request: Request, exc: Exception) -> JSONResponse:
+    logger.warning("%s %s rejected", request.method, request.url.path, exc_info=exc)
     return JSONResponse(status_code=400, content={"detail": str(exc).strip("'\"")})
 
 
@@ -93,9 +104,11 @@ def list_drivers() -> list[dict[str, Any]]:
 @app.post("/api/drivers")
 def add_driver(d: dict[str, Any] = Body(...)) -> dict[str, Any]:
     try:
-        return drivers_db.save_custom(d).to_dict()
-    except (TypeError, ValueError, ZeroDivisionError) as e:
-        raise HTTPException(400, f"invalid driver: {e}")
+        driver = DriverCreateRequest.model_validate(d)
+    except ValidationError as e:
+        problems = "; ".join(f"{'.'.join(map(str, x['loc'])) or 'driver'}: {x['msg']}" for x in e.errors())
+        raise HTTPException(400, f"invalid driver: {problems}")
+    return drivers_db.save_custom(driver.model_dump()).to_dict()
 
 
 @app.delete("/api/drivers/{driver_id}")
@@ -105,15 +118,20 @@ def delete_driver(driver_id: str) -> dict[str, str]:
     return {"deleted": driver_id}
 
 
+def _measurement_report(drv: Driver) -> dict[str, Any]:
+    return {**meas.summary(drv.id), "checks": meas.reviews(drv.id, drv)}
+
+
 @app.get("/api/drivers/{driver_id}/measurements")
 def get_measurements(driver_id: str) -> dict[str, Any]:
-    return meas.summary(driver_id)
+    return _measurement_report(drivers_db.require(driver_id))
 
 
 @app.post("/api/drivers/{driver_id}/measurements/{kind}")
 def put_measurement(driver_id: str, kind: str, body: MeasurementUploadRequest) -> dict[str, Any]:
-    drivers_db.get(driver_id)
-    return meas.save(driver_id, kind, body.text, {"source": body.source, "filename": body.filename})
+    drv = drivers_db.require(driver_id)
+    meas.save(driver_id, kind, body.text, {"source": body.source, "filename": body.filename, "setup": body.setup})
+    return _measurement_report(drv)
 
 
 @app.delete("/api/drivers/{driver_id}/measurements/{kind}")
@@ -143,6 +161,8 @@ def driver_replacements(driver_id: str, limit: int = 10) -> dict[str, Any]:
 
 @app.get("/api/catalog/price")
 def catalog_price(url: str, force: bool = False) -> dict[str, Any]:
+    if url not in drivers_db.shop_urls():
+        raise HTTPException(400, "only shop links of drivers in the catalog can be checked")
     return catalog.fetch_live_price(url, force=force)
 
 
@@ -173,10 +193,11 @@ def fetch_all_prices(body: FetchPricesRequest = Body(default_factory=FetchPrices
 @app.post("/api/bem/start")
 def bem_start(design: dict[str, Any] = Body(...)) -> dict[str, Any]:
     from .design import bem
-    if any(j["status"] == "running" for j in bem.JOBS.values()):
-        raise HTTPException(429, "A BEM calculation is already running on this server - try again in a few minutes.")
     req = bem_request(design)
-    job = bem.start(req)
+    try:
+        job = bem.start(req)
+    except bem.BemBusy as e:
+        raise HTTPException(429, str(e))
     return {"id": job["id"], "positions_key": req["positions_key"], "frequencies": req["freqs"]}
 
 
@@ -215,6 +236,28 @@ def cabinet(c: dict[str, Any] = Body(...)) -> dict[str, Any]:
 @app.post("/api/simulate")
 def simulate(design: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return get_system(design).simulate(design)
+
+
+@app.post("/api/confidence")
+def build_spread(design: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return spread(design)
+
+
+@app.post("/api/offaxis")
+def off_axis_curves(design: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return off_axis(design)
+
+
+@app.post("/api/landed-cost")
+def driver_landed_cost(quantities: dict[str, int] = Body(...)) -> dict[str, Any]:
+    return landed_cost(quantities)
+
+
+@app.post("/api/sheets")
+def sheet_plan(body: SheetPlanRequest) -> dict[str, Any]:
+    _, parts = _parts(body.design)
+    plan = sheets.cutting_plan(parts, body.sheet_w, body.sheet_h, body.kerf, body.rotate)
+    return {**plan, "svg": sheets.plan_svg(plan)}
 
 
 @app.post("/api/optimize")
@@ -302,22 +345,10 @@ def export_file(fmt: str, design: dict[str, Any] = Body(...), part: str | None =
     if not spec:
         raise HTTPException(404, "unknown format")
     r, parts = _parts(design)
-    if fmt.startswith("xo_"):
-        layout = xoboard.layout_crossover_boards(r, split)
-        if not layout.get("available"):
-            raise HTTPException(400, layout.get("reason") or "Passive crossover board unavailable")
-        target = layout["boards"][board_idx] if (board_idx is not None and 0 <= board_idx < len(layout["boards"])) else layout
-        render_map = {
-            "xo_board_svg": lambda t: xoboard.plywood_board_svg(t, standalone=True),
-            "xo_board_dxf": xoboard.plywood_board_dxf,
-            "xo_gerber_zip": xoboard.universal_pcb_gerber_zip,
-            "xo_kicad_pcb": xoboard.universal_pcb_kicad,
-        }
-        payload = render_map[fmt](target)
-        return Response(payload, media_type=spec.media_type, headers={"Content-Disposition": f'attachment; filename="{spec.filename}"'})
+    source = export.crossover_board(r, split, board_idx) if spec.needs_board else r
     if part:
         parts = [p for p in parts if p["name"] == part]
         if not parts:
             raise HTTPException(404, "unknown part")
-    payload = spec.render(r, parts)
+    payload = spec.render(source, parts)
     return Response(payload, media_type=spec.media_type, headers={"Content-Disposition": f'attachment; filename="{spec.filename}"'})

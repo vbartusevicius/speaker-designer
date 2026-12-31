@@ -10,12 +10,20 @@ import math
 import os
 import re
 from pathlib import Path
+from typing import Any, Callable
 
 import numpy as np
 
 from ..physics.constants import P_REF
+from ..physics.driver import Driver
+from .files import write_text_atomic
 
 KINDS = ("frd", "zma")
+SETUPS = ("infinite_baffle", "in_cabinet")  # datasheet curves / the driver measured in its own box
+TIMING_BAND = {"tweeter": (3000.0, 15000.0)}
+DEFAULT_TIMING_BAND = (400.0, 4000.0)
+MAX_DELAY_S = 0.02  # microphone 7 m away
+DELAY_WARN_MS = 0.15  # about 50 mm of path
 
 
 def root() -> Path:
@@ -45,8 +53,7 @@ def save(driver_id: str, kind: str, text: str, meta: dict | None = None) -> dict
         raise ValueError("kind must be frd or zma")
     data = parse(text)
     d = root() / re.sub(r"[^A-Za-z0-9_.-]", "_", driver_id)
-    d.mkdir(parents=True, exist_ok=True)
-    (d / f"{kind}.json").write_text(json.dumps({**data, "meta": meta or {}}))
+    write_text_atomic(d / f"{kind}.json", json.dumps({**data, "meta": meta or {}}))
     return summary(driver_id)
 
 
@@ -61,6 +68,79 @@ def delete(driver_id: str, kind: str) -> bool:
 def load(driver_id: str, kind: str) -> dict | None:
     p = root() / re.sub(r"[^A-Za-z0-9_.-]", "_", driver_id) / f"{kind}.json"
     return json.loads(p.read_text()) if p.exists() else None
+
+
+def review(m: dict, kind: str, drv: Driver) -> list[dict[str, str]]:
+    """Plain-language findings about an uploaded file; "warn" means the design may come out wrong."""
+    f, a = np.array(m["f"]), np.array(m["a"])
+    out: list[dict[str, str]] = []
+
+    def say(level: str, msg: str) -> None:
+        out.append({"level": level, "msg": msg})
+
+    if len(f) / max(math.log2(f[-1] / f[0]), 0.1) < 12:
+        say("warn", "Fewer than 12 points per octave: narrow peaks and dips are lost. Export 1/24 octave or finer.")
+    if kind == "zma":
+        _review_impedance(f, a, drv, say)
+    else:
+        _review_response(m, f, a, drv, say)
+    if not any(x["level"] == "warn" for x in out):
+        say("ok", "No problem found in this file.")
+    return out
+
+
+def _review_impedance(f: np.ndarray, a: np.ndarray, drv: Driver, say: Callable[[str, str], None]) -> None:
+    lowest = float(a.min())
+    if not 0.85 * drv.Re <= lowest <= 1.8 * drv.Re:
+        say("warn", f"Lowest impedance is {lowest:.1f} ohm but this driver's coil is {drv.Re:.1f} ohm: wrong driver, "
+                    "wrong units, or an uncalibrated jig.")
+    bass = f < 4 * drv.Fs
+    if f[0] > drv.Fs / 1.5 or not bass.any():
+        say("warn", f"The file starts at {f[0]:.0f} Hz, too high to show the resonance near {drv.Fs:.0f} Hz.")
+        return
+    peak = float(f[bass][np.argmax(a[bass])])
+    if abs(peak / drv.Fs - 1) > 0.15:
+        say("info", f"Highest bass impedance is at {peak:.0f} Hz, the datasheet resonance is {drv.Fs:.0f} Hz. Normal if the driver "
+                    "was in a box. If it was in free air, its real values differ: check the box again.")
+
+
+def _review_response(m: dict, f: np.ndarray, a: np.ndarray, drv: Driver, say: Callable[[str, str], None]) -> None:
+    lo, hi = max(drv.fmin, 300.0 if drv.role != "tweeter" else 0.0), drv.fmax
+    if f[0] > 1.5 * lo or f[-1] < hi / 1.5:
+        say("warn", f"The file covers {f[0]:.0f}-{f[-1]:.0f} Hz but this driver is used from about {lo:.0f} to {hi:.0f} Hz. "
+                    "Outside the file the last value is repeated.")
+    middle = (f >= 1.3 * lo) & (f <= max(hi / 1.5, 1.6 * lo))
+    if middle.any():
+        level = float(np.median(a[middle]))
+        if level < 50:
+            say("warn", f"Typical level is {level:.0f}: this looks like an impedance file or a relative (0 dB) curve, not SPL.")
+        elif abs(level - drv.sens_db) > 4:
+            say("warn", f"Typical level is {level:.0f} dB but the datasheet says {drv.sens_db:.0f} dB at 2.83 V / 1 m. Scale the file "
+                        "to 2.83 V and 1 m, or the crossover levels will be wrong.")
+    if not m["has_phase"]:
+        say("info", "No phase in the file: phase is calculated from the curve. Good enough for most single drivers.")
+        return
+    delay_ms = excess_delay_s(m, timing_band(drv.role)) * 1000
+    if abs(delay_ms) > DELAY_WARN_MS:
+        say("info", f"The phase contains {delay_ms:.2f} ms of travel time (about {abs(delay_ms) * 343:.0f} mm). It was removed: "
+                    "driver distances are taken from your layout.")
+
+
+def reviews(driver_id: str, drv: Driver) -> dict[str, list[dict[str, str]]]:
+    return {k: review(m, k, drv) for k in KINDS if (m := load(driver_id, k))}
+
+
+def data_basis(measured: dict[str, list[str]], roles: list[str], passive: bool) -> dict[str, Any]:
+    """What the result rests on, in one word and one sentence of advice."""
+    full = [r for r in roles if set(measured.get(r, [])) == {"response", "impedance"}]
+    if len(full) == len(roles):
+        return {"level": "measured", "text": "Based on uploaded measurements of every driver."}
+    missing = ", ".join(r for r in roles if r not in full)
+    advice = ("Buy the drivers and build the box first. Buy crossover parts only after measuring." if passive
+              else "Expect to adjust levels and EQ after measuring.")
+    if any(measured.values()):
+        return {"level": "partly measured", "text": f"Still from datasheet values: {missing}. {advice}"}
+    return {"level": "datasheet", "text": f"Every driver is modelled from datasheet values, not measured. {advice}"}
 
 
 def summary(driver_id: str) -> dict:
@@ -98,11 +178,31 @@ def minimum_phase(f: np.ndarray, mag_db: np.ndarray, fs: float = 96000.0, n: int
     return np.interp(f, fl, phase)
 
 
-def response(m: dict, f: np.ndarray, vin: float = 2.83) -> np.ndarray:
-    """Complex pressure (Pa at 1 m for vin) on the simulation grid; magnitude flat-extrapolated at the ends."""
+def excess_delay_s(m: dict, band: tuple[float, float]) -> float:
+    """Sound travel time left in the phase: the straight-line part beyond the driver's own minimum phase."""
+    mf = np.array(m["f"])
+    use = (mf >= band[0]) & (mf <= band[1])
+    if not m["has_phase"] or use.sum() < 8:
+        return 0.0
+    w = 2 * math.pi * mf[use]
+    extra = np.radians(m["phase"])[use] - minimum_phase(mf, np.array(m["a"]))[use]
+    # Points are often too far apart to unwrap the phase, so look for the delay that lines all of them up.
+    delays = np.arange(-MAX_DELAY_S / 10, MAX_DELAY_S, 1 / (8 * band[1]))
+    best = float(delays[np.argmax(np.abs(np.exp(1j * (extra + np.outer(delays, w))).sum(axis=1)))])
+    return best - float(np.polyfit(w, np.unwrap(extra + w * best), 1)[0])
+
+
+def timing_band(role: str) -> tuple[float, float]:
+    return TIMING_BAND.get(role, DEFAULT_TIMING_BAND)
+
+
+def response(m: dict, f: np.ndarray, vin: float = 2.83, band: tuple[float, float] = DEFAULT_TIMING_BAND) -> np.ndarray:
+    """Complex pressure (Pa at 1 m for vin) on the simulation grid; magnitude flat-extrapolated at the ends.
+
+    Travel time is removed from the phase: the simulation adds each driver's distance from its position on the baffle."""
     mf, ma = np.array(m["f"]), np.array(m["a"])
     db = np.interp(np.log(f), np.log(mf), ma)
-    ph = (np.radians(np.interp(np.log(f), np.log(mf), np.unwrap(np.radians(m["phase"])) * 180 / math.pi))
+    ph = (np.interp(np.log(f), np.log(mf), np.unwrap(np.radians(m["phase"]) + 2 * math.pi * mf * excess_delay_s(m, band)))
           if m["has_phase"] else minimum_phase(f, db))
     return P_REF * 10 ** (db / 20) * (vin / 2.83) * np.exp(1j * ph)
 

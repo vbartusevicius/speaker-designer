@@ -15,10 +15,12 @@ import numpy as np
 from . import drivers_db
 from .cabinet import geometry
 from .layout import auto_layout, check_layout
-from .system import simulate_design
+from .offaxis import window_ripple_db
+from .system import simulate_design, simulate_ways
 from .utils import smooth_db
 
 BAND = (150.0, 10000.0)
+WINDOW_WEIGHT = 0.5  # the seats beside the axis count, but less than the main seat
 BAD_WORDS = ("overlap", "MDF", "collides", "crosses", "edge", "hits", "longer than", "air speed", "Xmax", "does not fit")
 
 
@@ -65,8 +67,13 @@ def _score(r, ref=None) -> float:
     return objective(r, ref or r["metrics"])
 
 
-def tune(design: dict, max_evals: int = 160, ref: dict | None = None) -> dict:
-    base = simulate_design(design)
+def tune(design: dict, max_evals: int = 160, ref: dict | None = None, window_weight: float = WINDOW_WEIGHT) -> dict:
+    def judge(dd: dict) -> tuple[float, dict]:
+        r, ways = simulate_ways(dd)
+        ripple = window_ripple_db(r, ways, BAND) if window_weight else 0.0
+        return objective(r, ref or r["metrics"]) + window_weight * ripple, r
+
+    base_score, base = judge(design)
     ref = ref or base["metrics"]
     d0 = copy.deepcopy(base["design"])
     d0["sim"]["points"] = 200
@@ -115,10 +122,8 @@ def tune(design: dict, max_evals: int = 160, ref: dict | None = None) -> dict:
                                levels={k: round(v - mn, 2) for k, v in lv.items()})
         if has_mid:
             dd["crossover"]["f_wm"] = round(math.exp(xv["f_wm"]), 0)
-        r = simulate_design(dd)
         evals += 1
-        sc = objective(r, ref)
-        cache[key] = (sc, r)
+        cache[key] = judge(dd)
         return cache[key]
 
     best_overall = None
@@ -148,9 +153,9 @@ def tune(design: dict, max_evals: int = 160, ref: dict | None = None) -> dict:
     _, r = run(xv, kind)
     tuned = copy.deepcopy(r["design"])
     tuned["sim"]["points"] = design.get("sim", {}).get("points", 360) or 360
-    final = simulate_design(tuned)
-    if objective(final, ref) > objective(base, ref) + 1e-6:
-        final = base
+    final_score, final = judge(tuned)
+    if final_score > base_score + 1e-6:
+        final_score, final = base_score, base
     b, a = base["metrics"], final["metrics"]
     bx, ax = base["design"]["crossover"], final["design"]["crossover"]
     changes = []
@@ -167,8 +172,8 @@ def tune(design: dict, max_evals: int = 160, ref: dict | None = None) -> dict:
         if ax["polarity"].get(rl) != bx["polarity"].get(rl):
             changes.append(f"{rl} polarity → {'inverted' if ax['polarity'][rl] < 0 else 'normal'}")
     return {"design": final["design"], "result": final, "evals": evals,
-            "before": {"deviation_db": b["deviation_db"], "sensitivity": b["sensitivity_db_2v83_1m"], "score": round(objective(base, ref), 3)},
-            "after": {"deviation_db": a["deviation_db"], "sensitivity": a["sensitivity_db_2v83_1m"], "score": round(objective(final, ref), 3)},
+            "before": {"deviation_db": b["deviation_db"], "sensitivity": b["sensitivity_db_2v83_1m"], "score": round(base_score, 3)},
+            "after": {"deviation_db": a["deviation_db"], "sensitivity": a["sensitivity_db_2v83_1m"], "score": round(final_score, 3)},
             "changes": changes or ["already optimal - nothing to change"]}
 
 
@@ -249,7 +254,7 @@ class _MaximizeSession:
         for st in ("auto", "column", "row", "vertical"):
             if st == cur_style and self.valid(self.design):
                 continue
-            if auto_layout(g, W, n_w, M, T, st, "left", min_w)["positions"]:
+            if auto_layout(g, W, n_w, M, T, st, min_w)["positions"]:
                 dd = copy.deepcopy(self.design)
                 dd["layout"].update(positions=None, style=st)
                 if self.accept(dd):
@@ -297,7 +302,7 @@ class _MaximizeSession:
                             cands.append(dd)
                     for dd in cands:
                         self.accept(dd)
-            t = tune(self.design, max_evals=70, ref=self.ref)
+            t = tune(self.design, max_evals=70, ref=self.ref, window_weight=0.0)  # accept() judges the main seat only
             self.evals += t["evals"]
             tj = objective(t["result"], self.ref)
             if tj < self.best_j - 1e-4:

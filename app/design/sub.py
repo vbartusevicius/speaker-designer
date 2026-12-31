@@ -9,12 +9,14 @@ import numpy as np
 
 from ..physics import crossover as xo
 from ..physics.alignments import choose_box_alignment, optimise_vented, qb3, sealed_for_qtc, sealed_metrics
+from ..physics.constants import PORT_VELOCITY_LIMIT
 from ..physics.enclosure import Box, freq_axis, simulate
-from . import drivers_db
+from . import drivers_db, dsp
 from .cabinet import damping_plan, geometry, volume_budget
 from .layout import GAP, MARGIN, place_front_ports, validate_layout
-from .ports import best_auto_port
-from .utils import deep_merge, spl_db
+from .ports import best_auto_port, bottom_port_positions
+from .system import MAX_POINTS
+from .utils import bounded, deep_merge, spl_db
 
 DEFAULT_SUB = {
     "system": "sub", "name": "subwoofer",
@@ -44,7 +46,7 @@ def simulate_sub(design: dict) -> dict:
     W = drivers_db.get(d["drivers"]["woofer"]["id"])
     if W is None:
         raise ValueError("unknown subwoofer driver")
-    n = int(d["drivers"]["woofer"].get("count") or 1)
+    n = int(bounded("woofer count", d["drivers"]["woofer"].get("count") or 1, 1, 4))
     g = geometry(d["cabinet"])
     sp = d["sub"]
     auto_amp = not sp.get("amp_w")
@@ -61,14 +63,21 @@ def simulate_sub(design: dict) -> dict:
         pw = sp.get("amp_w") or W.Pe_W * n
         cfg = d["box"]["port"]
         port = best_auto_port(W, n, g, net, fb, cfg, pw, fill)
-        net = net - port.get("ext_volume_L", 0)
+        for _ in range(3):  # the port takes up air, which changes the length it needs: settles in 2-3 rounds
+            vols = volume_budget(g, W, n, None, None, None, port["ext_volume_L"])
+            net = vols["net_L"]
+            port = best_auto_port(W, n, g, net, fb, cfg, pw, fill)
         box = Box("vented", net, fb, port["area_cm2"], port["leff_mm"], fill=fill)
         d["box"]["fb"] = round(fb, 1)
         if port["location"] in ("front", "rear") and port["shape"] == "round" and len(pos.get("port", [])) != port["count"]:
             occ = pos if port["location"] == "front" else {"woofer": []}
-            pos["port"] = place_front_ports(g, occ, W, None, None, port, port["count"], "left", d["layout"]["min_web_mm"])
+            pos["port"] = place_front_ports(g, occ, W, None, None, port, port["count"], d["layout"]["min_web_mm"])
             if len(pos["port"]) < port["count"]:
                 warnings.append(f"No free space for the {port['location']} port(s): use a slot, bottom or rear port.")
+        elif port["location"] == "bottom":
+            pos["port"] = bottom_port_positions(g, pos, W, None, None, port)
+            if len(pos["port"]) < port["count"]:
+                warnings.append("No free space for the bottom port(s): use a front or rear port.")
         if not port["fits"]:
             warnings.append(f"Port {port['length_mm']:.0f} mm is longer than the {port['max_len_mm']:.0f} mm available: use a slot, an elbow or a bigger box.")
     else:
@@ -76,7 +85,7 @@ def simulate_sub(design: dict) -> dict:
     fp = port if port and port["location"] == "front" and port["shape"] == "round" else None
     warnings += [i["msg"] for i in validate_layout(g, pos, W, None, None, fp, d["layout"]["min_web_mm"]) if i["level"] == "error"]
 
-    f = freq_axis(10, 400, int(d["sim"].get("points") or 220))
+    f = freq_axis(10, 400, int(bounded("sim.points", d["sim"].get("points") or 220, 20, MAX_POINTS)))
     s = simulate(W, box, f, 2.83, n, d["drivers"]["woofer"].get("wiring", "parallel"), breakup=False)
     lp = {"LR4": xo.lr4_lp, "LR2": xo.lr2_lp, "BW2": xo.butter2_lp}[sp["lp_kind"]](f, sp["lp_hz"])
     f_hp = round(0.8 * (box.fb or 20.0), 1) if (btype == "vented" and sp["subsonic"]) else (15.0 if sp["subsonic"] else None)
@@ -96,11 +105,10 @@ def simulate_sub(design: dict) -> dict:
     k = v_amp / 2.83
     x_amp = s.x_peak_mm * k * np.abs(hp * lp)
     pv = s.port_vel_peak * k * np.abs(hp) if s.port_vel_peak is not None else None
-    ms = s.max_spl()
+    ms = s.max_spl(port["vel_limit_ms"] if port else PORT_VELOCITY_LIMIT)
     out_amp = spl_db(s.p * k * H)
     band = (f >= 30) & (f <= 80)
     box_spl = spl_db(s.p)
-    f3 = sealed["f3"] if btype == "sealed" else vent["f3"] if not d["box"].get("fb") else _fx(f, box_spl, 3)
     xmax_use = float(np.max(x_amp[f >= 15]) / W.Xmax_mm)
     if xmax_use > 1.02:
         warnings.append(f"At {sp['amp_w']:.0f} W the cone exceeds Xmax ({xmax_use * 100:.0f} %) - lower the amplifier power, raise the subsonic filter or use a bigger box.")
@@ -124,7 +132,7 @@ def simulate_sub(design: dict) -> dict:
         port = {**port, "vel_peak_ms": metrics["port_vel_peak_ms"]}
     d["layout"]["positions"] = pos
     d["box"]["type"] = btype
-    return {"system": "sub", "design": d, "geometry": g.to_dict(), "drivers": {"woofer": W.to_dict(), "mid": None, "tweeter": None},
+    result = {"system": "sub", "design": d, "geometry": g.to_dict(), "drivers": {"woofer": W.to_dict(), "mid": None, "tweeter": None},
             "port": port, "chamber": None, "volumes": vols, "metrics": metrics, "warnings": warnings, "notes": notes,
             "damping": damping_plan(btype == "vented", port, False), "clearances": [], "layout_issues": [],
             "curves": {"f": f.tolist(), "spl_box": spl_db(s.p).tolist(), "spl_out": out_amp.tolist(),
@@ -134,6 +142,8 @@ def simulate_sub(design: dict) -> dict:
                        "port_velocity_ms": pv.tolist() if pv is not None else None,
                        "impedance": np.abs(s.zin).tolist(), "impedance_phase": np.degrees(np.angle(s.zin)).tolist(),
                        "group_delay_ms": s.group_delay_ms().tolist(), "amp_w": sp["amp_w"]}}
+    result["dsp"] = dsp.settings(result)
+    return result
 
 
 def _fx(f, spl, down):

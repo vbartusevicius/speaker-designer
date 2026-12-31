@@ -24,19 +24,6 @@ class PriceQuote:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any], cached: bool = True) -> "PriceQuote":
-        return cls(
-            price_eur=float(data["price_eur"]),
-            currency=str(data.get("currency", "EUR")),
-            in_stock=bool(data.get("in_stock", True)),
-            sku=data.get("sku"),
-            url=str(data["url"]),
-            checked=str(data.get("checked", "")),
-            ts=float(data.get("ts", 0.0)),
-            cached=cached,
-        )
-
 
 @dataclass(frozen=True)
 class ReplacementCandidate:
@@ -52,21 +39,6 @@ class ReplacementCandidate:
     price_eur: Optional[float]
     in_stock: Optional[bool]
     in_catalog: bool = True
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class DampingPlan:
-    material: str
-    lining_mm: int
-    walls: list[str]
-    fill_pct: int
-    fill_note: str
-    keep_clear_mm: int
-    mid_chamber: Optional[str]
-    note: str
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

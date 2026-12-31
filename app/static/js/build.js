@@ -1,5 +1,5 @@
 /* Step 3: tabbed Build & export (Shopping list, Wiring & crossover, CNC & panels, Checklist & summary). */
-import { $, $$, COL, actions, api, download, esc, eur, fmt, kv, state, store, term } from './state.js';
+import { $, $$, COL, actions, api, download, esc, eur, fmt, kv, safeUrl, state, store, term } from './state.js';
 import { logX, plotBase } from './charts.js';
 import { isoSVG, partSVG, uniq, wiringSVG } from './svg.js';
 
@@ -27,12 +27,74 @@ export function setBuildTab(tab) {
 export function initBuild() {
   $$('[data-dl]').forEach((btn) => { btn.onclick = () => exportFile(btn.dataset.dl); });
   $$('#build-tabs button').forEach((btn) => { btn.onclick = () => setBuildTab(btn.dataset.btab); });
+  ['#sheet-size', '#sheet-kerf', '#sheet-grain'].forEach((sel) => { $(sel).onchange = renderSheets; });
   setBuildTab(state.btab || 'bom');
+}
+
+async function renderSheets() {
+  const host = $('#b-sheets');
+  const [sheetW, sheetH] = $('#sheet-size').value.split('x').map(Number);
+  try {
+    const plan = await api('/api/sheets', {
+      design: state.design, sheet_w: sheetW, sheet_h: sheetH, kerf: +$('#sheet-kerf').value, rotate: !$('#sheet-grain').checked,
+    });
+    const tooBig = plan.too_big.map((name) => `<div class="alert bad">${esc(name)} does not fit on this sheet: choose a bigger one.</div>`).join('');
+    host.innerHTML = `${tooBig}
+      <p class="hint">${plan.sheets.length} sheet(s) for the whole project, straight saw cuts only, 10 mm trimmed from every edge. A sheet with few panels: ask the shop for a cut-off instead.</p>
+      <div class="sheet-plan">${plan.svg}</div>
+      <div class="row-btns"><button id="sheet-dl">Download layout (SVG)</button></div>`;
+    $('#sheet-dl').onclick = () => download(new Blob([plan.svg], { type: 'image/svg+xml' }), 'sheet_layout.svg');
+  } catch (err) {
+    host.innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
+  }
+}
+
+/** What the drivers cost at the door; `quantities` = { driverId: pieces }. */
+async function renderLanded(quantities) {
+  const host = $('#b-landed');
+  try {
+    const cost = await api('/api/landed-cost', quantities);
+    const options = cost.countries.map((c) => `<option value="${c.code}">${esc(c.name)}</option>`).join('');
+    host.innerHTML = `<h3 class="mt">Drivers delivered to your door</h3>
+      <div class="row-btns"><label>Country <select id="landed-country"><option value="">choose…</option>${options}</select></label></div>
+      <div id="landed-out"></div>`;
+    const select = $('#landed-country');
+    const show = () => {
+      store.set('country', select.value);
+      const c = cost.countries.find((x) => x.code === select.value);
+      if (!c) { $('#landed-out').innerHTML = ''; return; }
+      const free = c.shipping_eur === 0 ? `free (from ${eur(c.free_from_eur)})` : `€${fmt(c.shipping_eur, 2)}`;
+      const other = cost.elsewhere.length ? `<div class="alert info">Not included, no ${esc(cost.shop)} price: ${cost.elsewhere.map(esc).join(', ')}.</div>` : '';
+      $('#landed-out').innerHTML = `${kv([
+        [`${esc(cost.shop)}, one order, incl. ${c.vat_pct} % VAT`, `€${fmt(c.goods_eur, 2)}`],
+        ['Shipping', c.shipping_eur == null ? 'not published: ask the shop' : free],
+        ['Total', c.total_eur == null ? '—' : `<b>€${fmt(c.total_eur, 2)}</b>`],
+      ])}${other}
+        <p class="hint">Estimate. The Dutch list price is changed to your country's VAT. Shipping rates from <a href="${safeUrl(cost.source)}" target="_blank" rel="noopener">the shop's page</a>, read ${esc(cost.checked)}. The cart shows the real price.</p>`;
+    };
+    select.value = store.get('country', '');
+    select.onchange = show;
+    show();
+  } catch (err) {
+    host.innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
+  }
+}
+
+const dspEdge = (edge) => (edge ? `${fmt(edge.f_hz, 0)} Hz ${edge.kind}` : '—');
+
+function dspSettings(r, hint) {
+  const rows = r.dsp.map((o) => `<tr><td style="color:${COL[o.way] || COL.woofer};font-weight:600">${o.way}</td><td>${dspEdge(o.high_pass)}</td><td>${dspEdge(o.low_pass)}</td><td class="num">${fmt(o.gain_db)} dB</td><td>${o.inverted ? 'inverted' : 'normal'}</td></tr>`).join('');
+  return `<h3>DSP settings (per speaker)</h3>
+    <div class="tablewrap"><table><tr><th>Output</th><th>High-pass</th><th>Low-pass</th><th class="num">Gain</th><th>Polarity</th></tr>${rows}</table></div>
+    <div class="row-btns"><button class="primary" id="b-dsp">Download DSP files (ZIP)</button></div>
+    <p class="hint">For miniDSP, CamillaDSP and Equalizer APO, with a table to type into Hypex and others. LR4 = Linkwitz-Riley 24 dB/oct, LR2 = 12 dB/oct, BW2 = Butterworth 12 dB/oct. ${hint}</p>`;
 }
 
 async function exportFile(kind, part, extraQs = '') {
   const filenames = {
     zip: 'speaker_project.zip',
+    dsp: 'dsp_settings.zip',
+    cnc_note: 'CNC_ORDER.md',
     dxf: `${part || 'panels'}.dxf`,
     cutlist: 'cutlist.csv',
     build: 'BUILD.md',
@@ -80,6 +142,7 @@ export async function renderBuild(r) {
   renderXoBuild(r);
   renderChecklist(r);
   renderParts(parts);
+  renderSheets();
   renderOverview(r);
   setBuildTab(state.btab || 'bom');
 }
@@ -118,16 +181,20 @@ function renderBom(r, parts) {
   const dr = r.drivers;
   const n = d.drivers.woofer.count || 1;
   const rows = [];
+  const passive = d.crossover.mode === 'passive';
+  const ways = dr.mid ? 3 : 2;
+  const STAGE = {
+    Drivers: '1. Buy first: drivers (measure them before you cut wood)',
+    Cabinet: '2. Then: wood and cabinet parts',
+    Electronics: '3. DSP and amplifiers',
+    Crossover: passive ? '3. Last: crossover parts (after measuring in the finished cabinet)' : '4. Crossover parts',
+  };
   const add = (cat, item, qty, unit, note = '', link = '') => rows.push({ cat, item, qty, unit, note, link });
 
   add('Drivers', `${dr.woofer.brand} ${dr.woofer.model} woofer`, 2 * n, dr.woofer.price_eur, dr.woofer.in_stock ? '' : 'out of stock', dr.woofer.shop?.url);
   if (dr.mid) add('Drivers', `${dr.mid.brand} ${dr.mid.model} midrange`, 2, dr.mid.price_eur, dr.mid.in_stock ? '' : 'out of stock', dr.mid.shop?.url);
   add('Drivers', `${dr.tweeter.brand} ${dr.tweeter.model} tweeter`, 2, dr.tweeter.price_eur, dr.tweeter.in_stock ? '' : 'out of stock', dr.tweeter.shop?.url);
 
-  crossoverBuyList(r).forEach((x) => add('Crossover', x.item, x.qty, x.unit, 'estimate'));
-  if (d.crossover.mode === 'passive') {
-    add('Crossover', 'Crossover board, wire 1.5 mm² + 0.75 mm², heat-shrink', 2, 6, 'estimate');
-  }
   if (r.port?.shape === 'round') {
     add('Cabinet', `${r.port.tube_name || 'Port tube'} – cut ${2 * r.port.count}× ${fmt(r.port.length_mm, 0)} mm`, 1, 6, 'DIY store, 1 m length');
   }
@@ -137,17 +204,20 @@ function renderBom(r, parts) {
     .reduce((sum, p) => sum + (p.w * p.h * p.qty) / 1e6, 0);
   add('Cabinet', `MDF 18 mm (and 12 mm) panels, ~${fmt(m2 * 1.25, 1)} m² incl. 25 % waste`, 1, Math.round(m2 * 1.25 * 14), 'cut list in ZIP');
   add('Cabinet', 'Acoustic damping (polyester wadding / felt), ~1 m² per speaker', 2, 12, 'estimate');
-  add('Cabinet', `Terminals: ${d.crossover.mode === 'active' ? '3 pairs (one per way)' : '1 pair'} per speaker`, 2, d.crossover.mode === 'active' ? 15 : 8, 'estimate');
+  add('Cabinet', `Terminals: ${passive ? '1 pair' : `${ways} pairs (one per way)`} per speaker`, 2, passive ? 8 : 5 * ways, 'estimate');
   add('Cabinet', 'Foam gasket tape, screws, wood glue, acrylic sealant', 1, 25, 'estimate');
-  if (d.crossover.mode === 'active') {
-    add('Electronics', 'DSP with 6 outputs + 6 amplifier channels (e.g. miniDSP 2x4 HD + 3 stereo amps, or a 6-channel DSP amp)', 1, null, 'not included in total');
+  if (!passive) {
+    const example = ways === 2 ? 'miniDSP 2x4 HD or Flex' : 'one miniDSP 2x4 HD per speaker';
+    add('Electronics', `DSP with ${2 * ways} outputs (e.g. ${example}) + ${2 * ways} amplifier channels`, 1, null, 'not included in total');
   }
+  crossoverBuyList(r).forEach((x) => add('Crossover', x.item, x.qty, x.unit, 'estimate'));
+  if (passive) add('Crossover', 'Crossover board, wire 1.5 mm² + 0.75 mm², heat-shrink', 2, 6, 'estimate');
 
   const total = rows.reduce((sum, x) => sum + (x.unit || 0) * x.qty, 0);
   let lastCat = '';
   const bodyRows = rows.map((x) => {
-    const catRow = x.cat !== lastCat ? `<tr><td colspan="5"><b>${(lastCat = x.cat)}</b></td></tr>` : '';
-    const itemHtml = x.link ? `<a href="${x.link}" target="_blank" rel="noopener">${esc(x.item)}</a>` : esc(x.item);
+    const catRow = x.cat !== lastCat ? `<tr><td colspan="5"><b>${STAGE[(lastCat = x.cat)]}</b></td></tr>` : '';
+    const itemHtml = safeUrl(x.link) ? `<a href="${safeUrl(x.link)}" target="_blank" rel="noopener">${esc(x.item)}</a>` : esc(x.item);
     const eachTxt = x.unit == null ? '—' : `€${fmt(x.unit, 2)}`;
     const totTxt = x.unit == null ? '—' : `€${fmt(x.unit * x.qty, 2)}`;
     const noteCls = /out of stock/.test(x.note) ? 'warn' : '';
@@ -156,6 +226,7 @@ function renderBom(r, parts) {
   }).join('');
 
   $('#b-bom').innerHTML = `
+    <div class="alert ${r.confidence.level === 'measured' ? 'ok' : 'info'}">${esc(r.confidence.text)}</div>
     <div class="tablewrap">
       <table>
         <tr><th>Item</th><th class="num">Qty</th><th class="num">Each</th><th class="num">Total</th><th>Note</th></tr>
@@ -163,7 +234,13 @@ function renderBom(r, parts) {
         <tr class="total"><td>Total (approx., both speakers)</td><td></td><td></td><td class="num">€${fmt(total, 0)}</td><td></td></tr>
       </table>
     </div>
-    <p class="hint">Driver prices: SoundImports (NL, ships EU-wide), incl. VAT. Crossover parts are available from the same shop or Intertechnik/Mundorf/Jantzen dealers; HT pipe from any DIY store.</p>`;
+    <p class="hint">Driver prices: SoundImports (NL, ships EU-wide), incl. VAT. Crossover parts are available from the same shop or Intertechnik/Mundorf/Jantzen dealers; HT pipe from any DIY store.</p>
+    <div id="b-landed"></div>`;
+  const quantities = {};
+  [[dr.woofer, 2 * n], [dr.mid, 2], [dr.tweeter, 2]].forEach(([drv, qty]) => {
+    if (drv) quantities[drv.id] = (quantities[drv.id] || 0) + qty;
+  });
+  renderLanded(quantities);
 }
 
 function renderXoBuild(r) {
@@ -177,19 +254,7 @@ function renderXoBuild(r) {
     <div class="alert ${sol.required ? 'warn' : 'ok'}">${solderMsg}</div>`;
 
   if (x.mode === 'active') {
-    const dspRows = Object.keys(x.levels).map((w) => {
-      const subNote = r.metrics.fb_hz ? ` ≥ ${fmt(0.8 * r.metrics.fb_hz, 0)} Hz` : '';
-      const hp = w === 'woofer'
-        ? `20 Hz BW2 (subsonic)${subNote}`
-        : `${fmt(w === 'mid' ? x.f_wm : x.f_mt, 0)} Hz ${x.kind}`;
-      const lpFreq = w === 'woofer' ? (x.f_wm || x.f_mt) : x.f_mt;
-      const lp = w === 'tweeter' ? '—' : `${fmt(lpFreq, 0)} Hz ${x.kind}`;
-      const pol = x.polarity[w] < 0 ? 'inverted' : 'normal';
-      return `<tr><td style="color:${COL[w]};font-weight:600">${w}</td><td>${hp}</td><td>${lp}</td><td class="num">−${fmt(x.levels[w])} dB</td><td>${pol}</td></tr>`;
-    }).join('');
-    html += `<h3>DSP settings (per speaker)</h3>
-      <div class="tablewrap"><table><tr><th>Output</th><th>High-pass</th><th>Low-pass</th><th class="num">Gain</th><th>Polarity</th></tr>${dspRows}</table></div>
-      <p class="hint">Start with these, then measure with REW and a calibrated microphone and add EQ. Keep the subsonic high-pass on a vented woofer.</p>`;
+    html += dspSettings(r, 'Start with these, then measure with REW and a calibrated microphone and add EQ. The woofer high-pass protects the cone; the simulated curve does not include it.');
   }
 
   const partsList = Object.entries(r.crossover_parts).flatMap(([w, b]) => b.parts.map((p) => ({ w, p })));
@@ -240,6 +305,7 @@ function renderXoBuild(r) {
 
   $('#b-xo').innerHTML = html;
   if (x.mode === 'passive') renderXoBoardStudio();
+  if ($('#b-dsp')) $('#b-dsp').onclick = () => exportFile('dsp');
   const spiceBtn = $('#b-spice');
   if (spiceBtn) {
     spiceBtn.onclick = async () => {
@@ -305,7 +371,12 @@ async function renderXoBoardStudio(splitMode = 'auto') {
       ? `<p class="hint" style="margin:6px 0 8px"><b>Best placement:</b> ${b.boards.map((bd) => `${esc(bd.name)} on ${esc(bd.stats.mount_wall)} (Z ${fmt(bd.stats.stack_z_mm, 0)} mm${bd.stats.port_clearance_mm != null ? `, ${fmt(bd.stats.port_clearance_mm, 0)} mm clear of port` : ''}, ${fmt(bd.stats.magnet_dist_mm, 0)} mm from woofer magnet)`).join(' · ')}. ${esc(p3d.damping_note)}</p>`
       : '';
 
+    const pcbTag = st.pcb_ok
+      ? '<span class="tag ok">Copper check: no shorts, all nets connected</span>'
+      : '<span class="tag warn">PCB cannot be routed safely: use the plywood board or another split</span>';
+
     const boardRows = b.boards.map((bd, idx) => {
+      const pcbOff = (b.boards.length > 1 ? st.pcb_ok : !bd.copper_problems.length) ? '' : ' disabled';
       const qs = `split=${encodeURIComponent(actualSplit)}&board_idx=${idx}`;
       const allQs = `split=${encodeURIComponent(actualSplit)}`;
       const gerberLabel = b.boards.length > 1 ? `Gerber ZIP (${esc(bd.name.split(' ')[0])})` : 'Gerber + Drill ZIP';
@@ -316,8 +387,8 @@ async function renderXoBoardStudio(splitMode = 'auto') {
             <div class="xob-head">
               <div><b>${titlePfx}Universal PCB · ${fmt(bd.board_w, 0)} × ${fmt(bd.board_h, 0)} mm</b><div class="muted">2 oz Cu · Z ${fmt(bd.stats.stack_z_mm, 0)} mm · ${esc(bd.stats.mount_wall)} · ~€${fmt(bd.stats.est_pcb_eur, 0)} / 5 pcs</div></div>
               <div class="row-btns" style="margin:0">
-                <button type="button" class="mini primary" data-xob-dl="xo_gerber_zip" data-xob-qs="${b.boards.length > 1 ? allQs : qs}">${b.boards.length > 1 && idx === 0 ? 'All Gerbers ZIP' : gerberLabel}</button>
-                <button type="button" class="mini" data-xob-dl="xo_kicad_pcb" data-xob-qs="${qs}">KiCad .kicad_pcb</button>
+                <button type="button" class="mini primary"${pcbOff} data-xob-dl="xo_gerber_zip" data-xob-qs="${b.boards.length > 1 ? allQs : qs}">${b.boards.length > 1 && idx === 0 ? 'All Gerbers ZIP' : gerberLabel}</button>
+                <button type="button" class="mini"${pcbOff} data-xob-dl="xo_kicad_pcb" data-xob-qs="${qs}">KiCad .kicad_pcb</button>
               </div>
             </div>
             <div class="xob-svg">${bd.pcb_svg}</div>
@@ -335,7 +406,7 @@ async function renderXoBoardStudio(splitMode = 'auto') {
         </div>`;
     }).join('');
 
-    host.innerHTML = `<div class="xob-checks">${fitTag}${volTag}${cuTag}${drillTag}</div>${dampBanner}${boardRows}`;
+    host.innerHTML = `<div class="xob-checks">${fitTag}${volTag}${cuTag}${pcbTag}${drillTag}</div>${dampBanner}${boardRows}`;
     $$('#xob-content [data-xob-dl]').forEach((btn) => {
       btn.onclick = () => exportFile(btn.dataset.xobDl, null, btn.dataset.xobQs || '');
     });
@@ -360,13 +431,14 @@ function renderChecklist(r) {
 
   const phases = [
     ['Order', [
-      'Order drivers (check stock badges)',
-      passive ? 'Order crossover parts from the list above' : 'Get the DSP and 6 amplifier channels',
-      `Buy 18 mm MDF (and 12 mm for the mid chamber), glue, screws, gasket tape, damping${port?.shape === 'round' ? `, ${port.tube_name}` : ''}`,
-    ]],
+      'Order the drivers first (check stock badges)',
+      passive ? null : `Get the DSP and ${2 * r.dsp.length} amplifier channels`,
+      passive ? 'Do not order crossover parts yet: their values can change after you measure' : null,
+    ].filter(Boolean)],
     ['Verify', [
       'When drivers arrive: measure flange Ø, cut-out and depth with a caliper and update the driver if needed',
       'Check that all drivers are the same model/impedance as designed',
+      `Now buy 18 mm MDF (and 12 mm for the mid chamber), glue, screws, gasket tape, damping${port?.shape === 'round' ? `, ${port.tube_name}` : ''}`,
     ]],
     ['Cabinet', fit
       ? ['Remove doors/fronts and hinges; fill holes airtight', 'Seal all inside corners with acrylic sealant', backStep, 'Glue in the baffle-to-back braces where they do not hit drivers']
@@ -381,10 +453,15 @@ function renderChecklist(r) {
       r.chamber ? 'Build and glue the mid chamber behind the mid; fill it loosely with wadding' : null,
       portStep,
       `Line the walls with damping${port ? ' – keep the port mouth free' : ''}`,
-      passive
-        ? `Solder the crossovers (step-by-step above) and mount on ${(r.crossover_placement?.walls?.length ? r.crossover_placement.walls.join(' / ') + ' wall' : 'the back panel')} (cut out damping behind board; keep wadding ≥ 25 mm from 10 W resistors)`
-        : 'Solder the tweeter protection capacitor; run one cable pair per way to the terminals',
+      passive ? null : 'Solder the tweeter protection capacitor; run one cable pair per way to the terminals',
     ].filter(Boolean)],
+    ...(passive ? [['Measure, then finish the crossover', [
+      'Mount the drivers with one cable pair each, no crossover yet, and close the cabinet',
+      'Measure response (FRD) and impedance (ZMA) of every driver in the cabinet; steps are in the driver window',
+      'Upload the files: the crossover is tuned again with your real drivers',
+      'Order the crossover parts from the updated shopping list',
+      `Solder the crossovers (step-by-step above) and mount on ${(r.crossover_placement?.walls?.length ? r.crossover_placement.walls.join(' / ') + ' wall' : 'the back panel')} (cut out damping behind board; keep wadding ≥ 25 mm from 10 W resistors)`,
+    ]]] : []),
     ['Close & test', [
       'Wire drivers observing the polarity shown',
       'Mount the baffle on the foam gasket, screws every ~100 mm',
@@ -570,7 +647,9 @@ export async function renderSubBuild(r) {
         ${bomRows}
         <tr class="total"><td>Total</td><td></td><td></td><td class="num">${eur(total)}</td><td></td></tr>
       </table>
-    </div>`;
+    </div>
+    <div id="b-landed"></div>`;
+  renderLanded({ [w.id]: n });
 
   const subsonicText = m.subsonic_hz
     ? `${fmt(m.subsonic_hz, 0)} Hz, ${m.box_type === 'vented' ? '24 dB/oct (protects the cone below the port tuning)' : '12 dB/oct'}`
@@ -589,8 +668,10 @@ export async function renderSubBuild(r) {
       <span>Phase</span><span>start at 0°; at your seat, flip/adjust until the bass around ${fmt(m.lp_hz, 0)} Hz is loudest</span>
     </div>
     ${multiWiring}
+    ${dspSettings(r, 'A plate amplifier has its own knobs: set them to the same values.')}
     <h3 class="mt">Placement</h3>
     <p class="hint">Corners give the most bass but also the strongest room modes. Try the "sub crawl": put the sub at your seat, play bass, and crawl along the walls – where it sounds most even is the spot.</p>`;
+  $('#b-dsp').onclick = () => exportFile('dsp');
 
   let portStep = 'No port: make sure the box is fully airtight';
   if (p) {
@@ -610,6 +691,7 @@ export async function renderSubBuild(r) {
   $('#b-steps').innerHTML = `<ol>${subSteps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>`;
 
   renderParts(parts);
+  renderSheets();
   renderSubOverview(r);
   setBuildTab(state.btab || 'bom');
 }

@@ -7,8 +7,8 @@
 </h1>
 
 <p align="center">
-  <strong>Design a real loudspeaker — enclosure, crossover, CNC files, and EU parts list.</strong><br>
-  <sub>For DIY builders and acoustic engineers · 2-way, 3-way, and subwoofers · metric (<code>mm</code>, <code>L</code>, <code>Hz</code>, <code>dB</code>, <code>€</code>) · offline-first</sub>
+  <strong>Design a real loudspeaker in your browser: cabinet, crossover, cutting files, and parts list.</strong><br>
+  <sub>For DIY builders · 2-way, 3-way, and subwoofers · passive or DSP · runs on your own computer</sub>
 </p>
 
 <p align="center">
@@ -19,190 +19,106 @@
 </p>
 
 <p align="center">
-  <a href="#try-it-in-60-seconds">Try in 60s</a> ·
-  <a href="#why-speaker-designer">Why It Exists</a> ·
-  <a href="#the-3-step-workflow">3-Step Tour</a> ·
-  <a href="#driver-catalog">Driver Catalog</a> ·
-  <a href="#how-it-works">How It Works</a> ·
-  <a href="#developer--hosting-docs">Develop &amp; Host</a>
+  <a href="#start-it">Start it</a> ·
+  <a href="#find-your-answer">Find your answer</a> ·
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#limits-to-know-before-you-build">Limits</a> ·
+  <a href="docs/troubleshooting.md">Troubleshooting</a> ·
+  <a href="docs/api.md">API</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/design.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-light.png">
-    <img alt="Speaker Designer CAD Workbench showing front baffle layout, 2x Dual-Scope SPL and port velocity plots with draggable fb and crossover handles, and contextual Bass Port inspector" src="docs/screenshots/design-light.png" width="100%">
+    <img alt="Design step: a 3-way tower on the left, its frequency response and off-axis curves in the middle, chosen drivers and design goals on the right" src="docs/screenshots/design-light.png" width="100%">
   </picture>
   <br>
-  <sub><em>Step 2 CAD Workbench (Dark &amp; Low-Glare Light) — drag drivers on the baffle, drag <code>fb</code> / <code>f_wm</code> / <code>f_mt</code> handles on live Dual-Scope plots, and tune ports in one place.</em></sub>
+  <sub>Drag a driver or a crossover point and the sound, the box and the parts list change with it.</sub>
 </p>
 
----
+## Start it
 
-## Try It in 60 Seconds
+You need [Docker](https://docs.docker.com/get-docker/). Your own drivers and measurements are kept in the `userdata` folder.
 
-Run the published Docker image (tagged `YYYY.MM.DD.HHMM` and `latest`):
-
-```bash
-docker run --rm -p 8000:8000 valentas/speaker-designer:latest
-```
-
-Open **`http://localhost:8000`**, pick **Floorstander**, **Bookshelf**, or **Subwoofer**, and click **Open CAD Workbench** — your live baffle CAD and acoustic scopes load immediately with zero external CDN dependencies.
-
-<details>
-<summary><strong>Build from source &amp; run tests with Docker Compose</strong></summary>
+**Intel or AMD computer**
 
 ```bash
-docker compose up -d --build          # open http://localhost:8000
-docker compose exec speaker-calc pytest -q
+docker run --rm -p 8000:8000 -v "$PWD/userdata:/srv/userdata" valentas/speaker-designer:latest
 ```
 
-</details>
+**Apple Silicon Mac, or to use the newest code:** build it from source.
 
----
+```bash
+git clone https://github.com/vbartusevicius/speaker-designer.git
+cd speaker-designer
+docker compose up -d --build
+```
 
-## Why Speaker Designer
+Open **http://localhost:8000**, pick **Bookshelf**, and press **Open CAD Workbench**. You should see a speaker and its frequency curve. If not, see [Troubleshooting](docs/troubleshooting.md).
 
-| Common DIY friction | What Speaker Designer does instead |
+## Find your answer
+
+| I want to… | Go to |
 |---|---|
-| **Disconnected tools** — box calculators, crossover spreadsheets, and CAD drawings drift out of sync. | **Coupled CAD + acoustics** — drag drivers on the baffle or tune `fb` / `f_wm` / `f_mt` handles directly on the plots; SPL, port air speed, Xmax, and impedance update together. |
-| **Unbuyable driver databases** — vintage or out-of-stock parts break builds halfway through. | **1,312 real drivers, 559 EU shop links** — live SoundImports / Audiophonics EUR prices and stock checks, plus ranked mechanical + acoustic drop-in replacements. |
-| **Simulations without build files** — translating curves into wood cuts and circuit boards is error-prone. | **Workshop-ready build pack** — `ngspice`-checked E12/E24 crossovers, 2 oz Gerber/KiCad PCBs, 1:1 plywood templates, layered CNC DXF panels, and a pair BOM. |
+| Fix an error or a page that does not open | [Troubleshooting](docs/troubleshooting.md) |
+| Design my first speaker, step by step | [Design a speaker](docs/how-to.md#design-a-speaker) |
+| Know what to buy first | [Buy parts in a safe order](docs/how-to.md#buy-parts-in-a-safe-order) |
+| Load my crossover into miniDSP, CamillaDSP, Equalizer APO or Hypex | [Load the crossover into a DSP](docs/how-to.md#load-the-crossover-into-a-dsp) |
+| Use my own driver or measurements | [Use your own measurements](docs/how-to.md#use-your-own-measurements) |
+| Cut the wood or order CNC parts | [Cut the panels](docs/how-to.md#cut-the-panels) |
+| Know how far to trust the result | [Accuracy](docs/how-it-works.md#accuracy) |
+| Put it on a public server | [Host it publicly](docs/hosting.md#host-it-publicly) |
+| Change settings, move or back up my data | [Hosting](docs/hosting.md) |
+| Call it from a script | [API](docs/api.md) |
+| Change the code | [Contributing](CONTRIBUTING.md) |
 
----
+## What you get
 
-## The 3-Step Workflow
+| Step | You do | You get |
+|---|---|---|
+| **1. Start** | Pick a template or enter your space | Usable air volume and the deepest bass it allows |
+| **2. Design** | Drag drivers, port and crossover points | Live sound, cone movement, port noise and impedance |
+| **3. Build** | Download the files | Shopping list, wiring, DSP files, circuit board, cutting files |
 
-### 1. Start — Space, Preset, or Drivers
+**Less common features**
 
-Pick a starting template (**Bookshelf**, **Floorstander**, **Built-in space**, **Subwoofer**, or **From drivers**) and inspect usable air volume, deepest ported/sealed bass reach, and compatible drivers before placing a single cutout.
-
-### 2. Design — Movable 3-Pane CAD Workbench
-
-- **Customizable workspace (Dark + Low-Glare Light):** Reorder `CAD`, `Acoustics`, and `Inspector` panes via drag-and-drop, resize column widths and the `2× Dual-Scope` vertical split, or collapse any pane to a slim rail.
-- **Direct manipulation & live scopes:** Drag or arrow-nudge drivers on the baffle; drag `⇔ f_wm`, `⇔ f_mt`, and physically clamped `⇔ fb` handles directly on the frequency plots; solo/mute/invert (`S` / `M` / `Ø`) individual drivers, scrub test power (`5–200 W`), and **Pin A/B** ghost curves.
-- **First-class bass port & coupled optimizer:** Click any front round/slot port or the Inspector **Bass Port** card (Front, Bottom, Rear, or Sealed) to change port geometry, pick standard diameters (`Auto / 50 / 70 / 90 / 110 / 125 mm` or custom), auto-fit inside the box, or compare options. **Optimize** tunes layout (including off-center column shifts), port, and crossover together; **BEM** runs an on-demand 3D boundary-element check.
-
-### 3. Build & Export — Four Manufacturing Tabs
-
-- **Shopping list:** Complete pair BOM with EU shop links, stock badges, and cost totals.
-- **Wiring & crossover studio:** Unified `W-L1` / `M-C1` / `T-L1` schematic, `ngspice` verification with real E12/E24 parts and vented/sealed RLC loads, plus side-by-side **Universal Multi-Pitch 2 oz Copper PCB** (`Drill_PTH.xln`, `Drill_NPTH.xln`, vector `F_SilkS.gto`, KiCad `.kicad_pcb`) and **1:1 Plywood SVG/DXF** in `1 Board` or `Per Driver` mode.
-- **CNC & panels:** Layered panel DXF, 1:1 SVG cutting templates, and cut-list CSV.
-- **Checklist & summary:** 3D damping view, build verification checks, and one-click project ZIP export.
+- **Off-axis sound:** how it sounds beside your seat and in the room, not only straight ahead.
+- **Build spread:** how much normal driver and part differences change the result.
+- **Measurement check:** finds common mistakes in uploaded measurement files.
+- **Circuit board:** exported only after a check finds no short circuits and no open connections.
+- **3D check:** an independent, slower calculation of the cabinet's effect on the sound.
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/start.png" alt="Step 1 Start screen with five cabinet presets, dimensions, and usable volume and bass reach preview"><br>
-      <sub><strong>Step 1 · Start</strong> — Presets, cabinet volume &amp; deepest bass reach</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/build.png" alt="Step 3 Build and export view displaying complete 3-way passive crossover schematic and Download project ZIP button"><br>
-      <sub><strong>Step 3 · Build &amp; Export</strong> — Schematic, PCB/plywood studio &amp; CNC files</sub>
-    </td>
+    <td width="50%"><img src="docs/screenshots/start.png" alt="Start step with five templates, cabinet size, usable volume and deepest bass"><br><sub><b>Start:</b> what your space allows</sub></td>
+    <td width="50%"><img src="docs/screenshots/build.png" alt="Shopping list grouped in buying order: drivers, wood, DSP, crossover parts"><br><sub><b>Build:</b> shopping list in buying order</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/dsp.png" alt="DSP settings table with high-pass, low-pass, gain and polarity per driver, and a download button"><br><sub><b>Active:</b> DSP settings and files</sub></td>
+    <td width="50%"><img src="docs/screenshots/crossover-board.png" alt="Passive crossover shown as a circuit board and as a plywood board"><br><sub><b>Passive:</b> circuit board or plywood board</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/sheets.png" alt="All cabinet panels placed on a standard wood sheet"><br><sub><b>Wood:</b> panels placed on standard sheets</sub></td>
+    <td width="50%"><img src="docs/screenshots/catalog.png" alt="Driver catalog with size, price, stock and a replace button"><br><sub><b>Drivers:</b> search, compare, replace</sub></td>
   </tr>
 </table>
 
----
-
-## Driver Catalog
-
-- **1,312 normalized drivers** from `driver-base` (CC BY 4.0) with full Thiele-Small and physical frame parameters.
-- **559 EU shop links** (SoundImports NL / Audiophonics) including **21 curated EU-priced defaults**, live **Fetch EU prices** / **Check €** stock lookup, and custom driver or FRD/ZMA measurement upload.
-- **Drop-in replacements:** One click ranks mechanical cutout + acoustic compatibility matches whenever a driver is out of stock.
-
-<p align="center">
-  <img src="docs/screenshots/catalog.png" alt="Drivers catalog modal showing 1,312 drivers, 559 EU shop links, live EUR prices, stock indicators, and Replace buttons" width="840">
-</p>
-
----
-
-## How It Works
-
-```mermaid
-flowchart LR
-    A["1. Space & Goals<br/>volume · bass reach · budget"] --> B["2. Driver Catalog<br/>1,312 T/S · 559 EU links"]
-    B --> C["3. Coupled Solver<br/>baffle · port · crossover"]
-    C --> D["4. Verification<br/>3D BEM · ngspice E12/E24"]
-    D --> E["5. Build Pack<br/>DXF · 1:1 SVG · Gerber/KiCad · BOM"]
-```
-
-1. **Model the cabinet & drivers:** Thiele-Small alignments, Helmholtz port geometry, and baffle edge diffraction run continuously as you move drivers or resize walls.
-2. **Co-optimize & verify:** Auto-tune passive or active crossovers with real E12/E24 components, validate electrical transfer in `ngspice`, and optionally check cabinet radiation up to 1.2 kHz via 3D `bempp-cl`.
-3. **Export manufacturing artifacts:** Generate matched CNC panel DXFs, 1:1 drill/cut templates, crossover PCB Gerbers / KiCad files, and a shopping list from the exact same model.
-
-### Physics & Verification Engines
-
-| Engine | Licence | Purpose |
-|---|---|---|
-| **Internal acoustic solver** (`app/physics/`) | MIT | T/S alignments (sealed `Qtc`, `QB3`, numerical vented sweep), Helmholtz ports, first-order edge diffraction, passive/active crossovers, complex summation |
-| **bempp-cl** (`app/design/bem.py`) | MIT | On-demand 3D Burton-Miller BEM cabinet verification up to 1.2 kHz (1 job at a time per server) |
-| **ngspice** (`app/design/spice.py`) | BSD | Passive crossover AC verification using buyable E12/E24 BOM parts + vented Helmholtz / sealed RLC driver loads, plus downloadable `.cir` netlist |
-| **driver-base** (`app/data/drivers.json`) | CC BY 4.0 | Normalized manufacturer T/S & physical driver parameters |
+## Limits to know before you build
 
 > [!IMPORTANT]
-> **Simulation & CNC Verification Scope:** Acoustic simulations are small-signal and anechoic (real in-room bass output will be stronger). Any driver frame dimensions flagged *"Estimated — verify before CNC"* must be checked against the manufacturer's mechanical drawing before cutting panels.
+> Results are simulations. Buy the drivers first and measure them before you cut wood. Order passive crossover parts last, after measuring in the finished cabinet.
 
----
+- **Driver sizes:** some are estimates, marked "Estimated — verify before CNC". Check the real part.
+- **Prices:** the catalog has 1,300+ drivers and 550+ shop links, but only 21 drivers have a saved price. The **Recommended** list uses only those.
+- **Shops:** links and shipping costs cover one shop, SoundImports (Netherlands), and EU countries.
+- **Not supported:** horns, transmission lines, passive radiators and bandpass boxes.
 
-## Developer & Hosting Docs
+More detail: [How it works](docs/how-it-works.md).
 
-<details>
-<summary><strong>Syncing drivers, live EU prices &amp; CI/CD releases</strong></summary>
+## Get help or contribute
 
-- **In the UI:** Open **Drivers → Fetch EU prices** to refresh live EUR prices & stock from SoundImports JSON-LD / Audiophonics microdata (cached in `userdata/price_cache.json`), or click **Check €** on any individual driver card.
-- **Via CLI (or inside Docker):**
-  ```bash
-  python scripts/sync_drivers.py             # update app/data/drivers.json from driver-base + SoundImports sitemap
-  python scripts/sync_drivers.py --prices    # also refresh live EUR prices & stock for curated drivers
-  ```
-- **GitHub CI/CD (`.github/workflows/ci-release.yml`):** Syncs `app/data/drivers.json`, runs `mypy app` + `pytest -q` inside the Poetry Docker image (`DEV=1`), publishes `valentas/speaker-designer:<YYYY.MM.DD.HHMM>` + `:latest` to Docker Hub (requires `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets), and attaches `drivers.json` to the GitHub Release.
-
-</details>
-
-<details>
-<summary><strong>Local development (Python 3.12 + Poetry)</strong></summary>
-
-```bash
-python3.12 -m venv .venv
-.venv/bin/pip install poetry==2.5.1
-.venv/bin/poetry install
-.venv/bin/pytest -q
-```
-
-</details>
-
-<details>
-<summary><strong>Public read-only hosting (<code>READ_ONLY=1</code>)</strong></summary>
-
-```bash
-READ_ONLY=1 docker compose up -d
-```
-
-- Projects stay in the visitor's browser (`localStorage` + JSON Save/Open); no user data is stored on the server.
-- `READ_ONLY=1` disables mutating driver, batch-price, and measurement endpoints for shared public instances.
-
-</details>
-
-<details>
-<summary><strong>Repository structure</strong></summary>
-
-| Path | Role |
-|---|---|
-| `app/physics/` | Thiele-Small alignments, enclosure/port physics, baffle diffraction, passive/active crossovers |
-| `app/design/` | Coupled optimizer, crossover tuner, 3D BEM (`bempp-cl`), `ngspice`, PCB/plywood studio (`xoboard.py`), DXF/SVG exporters, driver catalog & price providers |
-| `app/static/js/` | Zero-CDN vanilla ES module CAD Workbench, Plotly Dual-Scope charts, and Build/Export studio |
-| `app/data/drivers.json` | Unified driver catalog (1,312 drivers, curated EU defaults + `driver-base` CC BY 4.0) |
-| `scripts/sync_drivers.py` | CLI to refresh `drivers.json` and live EU shop prices/stock |
-| `docs/design/` | UI/UX & calibrated Dark/Light brand token specification ([ui-ux-brand-system.md](docs/design/ui-ux-brand-system.md)) |
-| `tests/` | `pytest` physics, API, and crossover PCB/board test suites |
-
-</details>
-
----
-
-## License & Contributing
-
-MIT — see [LICENSE](LICENSE). Bundled `driver-base` catalog data in `app/data/drivers.json` is licensed under CC BY 4.0.
-
-Bug reports, new EU shop providers, and acoustic improvements are welcome via [GitHub Issues](https://github.com/vbartusevicius/speaker-designer/issues) and pull requests. Prebuilt catalog snapshots are published on [GitHub Releases](https://github.com/vbartusevicius/speaker-designer/releases).
+- **Question or bug:** open a [GitHub issue](https://github.com/vbartusevicius/speaker-designer/issues). Attach your project file (**Save** button) so that others can see the same design, plus any driver of your own that it uses.
+- **Code:** start with [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Licence:** [MIT](LICENSE). Most driver data comes from `driver-base`, under CC BY 4.0.

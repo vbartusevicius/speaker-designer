@@ -1,5 +1,5 @@
 /* Plotly chart rendering (Dual-Scope, live Dark/Light theming, Solo/Mute, A/B ghost, draggable tuning handles). */
-import { $, COL, actions, esc, fmt, state, themeTokens } from './state.js';
+import { $, COL, actions, api, esc, fmt, state, themeTokens } from './state.js';
 
 export function logX(range = [1, Math.log10(20000)], compact = false) {
   const T = themeTokens();
@@ -91,7 +91,35 @@ const EXPLAIN = {
   maxspl: ['How to read it', 'Loudest the woofer can play at 1 m before hitting Xmax (blue), rated power (amber), or port noise (purple).', 'SPL_max = SPL(V) + 20·log10(V_max/V)'],
   gd: ['How to read it', 'Delay of each frequency relative to treble; up to ~1.5 cycles is generally inaudible.', 'τ(f) = −dφ/dω'],
   diff: ['How to read it', 'Baffle-edge effect relative to an infinite wall (6 dB baffle step at low frequency plus edge ripples).', 'f_step ≈ 115 / baffle width [m]'],
+  offaxis: ['How to read it', 'Most of what you hear in a room has bounced off walls first. “Listening window” is the average of the seats around the main one, “early reflections” comes off floor, ceiling and walls, “sound power” is everything. Good speakers have smooth lines that fall gently together; a bump or a step near a crossover means the drivers do not blend to the sides. Calculated with a fast box model: read the shape, not single dB, especially behind the speaker.',
+    'in-room ≈ 12 % window + 44 % early reflections + 44 % sound power (energy)'],
 };
+
+/* Curves that take extra time: fetched when first shown, kept as long as their simulation result lives. */
+const extraCurves = new WeakMap();
+
+function fetchCurves(r, url) {
+  if (!extraCurves.has(r)) extraCurves.set(r, {});
+  const kept = extraCurves.get(r);
+  if (!(url in kept)) {
+    kept[url] = null;
+    api(url, r.design)
+      .then((data) => { kept[url] = data; }, (err) => { kept[url] = { error: err.message }; })
+      .then(() => { if (state.result === r) renderChart(); });
+  }
+  return kept[url];
+}
+
+function spreadTraces(r) {
+  if (!state.showSpread) return [];
+  const s = fetchCurves(r, '/api/confidence');
+  if (!s || s.error) return [];
+  const band = { x: s.f, mode: 'lines', line: { width: 0 }, hoverinfo: 'skip' };
+  return [
+    { ...band, y: s.high, showlegend: false },
+    { ...band, y: s.low, fill: 'tonexty', fillcolor: 'rgba(242,190,76,0.30)', name: `9 of 10 builds (F3 ${fmt(s.f3_hz[0])}–${fmt(s.f3_hz[1])} Hz)` },
+  ];
+}
 
 function targetTraces(r) {
   const T = themeTokens();
@@ -170,6 +198,7 @@ function buildFullRangeChart(r, chartKey, compact = false) {
       const sumWidth = state.solo ? 1.5 : 2.7;
       traces = [
         ...targetTraces(r),
+        ...spreadTraces(r),
         line(c.sum, 'System', COL.sum, { opacity: sumOpacity, line: { color: COL.sum, width: sumWidth } }),
         ...ways.map((w) => {
           const st = driverStyle(w, 1.55);
@@ -181,7 +210,7 @@ function buildFullRangeChart(r, chartKey, compact = false) {
       ];
       const ghost = state.pinnedRef || state.prev?.curves;
       if (ghost?.sum) {
-        traces.splice(4, 0, {
+        traces.splice(traces.findIndex((t) => t.name === 'System') + 1, 0, {
           x: ghost.f,
           y: ghost.sum,
           name: state.pinnedRef ? 'pinned A/B ref' : 'before last change',
@@ -195,6 +224,30 @@ function buildFullRangeChart(r, chartKey, compact = false) {
         yt: `SPL dB @ ${r.design.sim.distance_mm / 1000} m`,
         yaxis: { title: { text: `SPL dB @ ${r.design.sim.distance_mm / 1000} m` }, range: [peak - 42, peak + 6] },
       }, xoMarks, compact);
+      break;
+    }
+    case 'offaxis': {
+      const o = fetchCurves(r, '/api/offaxis');
+      const ready = o && !o.error;
+      const curve = (key, name, color, width = 1.6, dash) => ({ x: o.f, y: o[key], name, mode: 'lines', line: { color, width, dash } });
+      if (ready) {
+        traces = [
+          curve('on_axis', 'On axis', COL.sum, 1.6),
+          curve('window', 'Listening window', T.ok, 2.3),
+          curve('early', 'Early reflections', COL.woofer),
+          curve('power', 'Sound power', COL.port),
+          curve('in_room', 'In-room estimate', T.ink, 2, 'dash'),
+        ];
+      }
+      const peak = ready ? Math.max(...o.on_axis) : 80;
+      layout = makeLayout({
+        yt: 'SPL dB',
+        yaxis: { title: { text: 'SPL dB' }, range: [peak - 32, peak + 4] },
+        xaxis: logX([2, Math.log10(20000)], compact),
+        ...(ready ? {} : { annotations: [{ text: esc(o?.error || 'Calculating 70 directions…'), showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, font: { color: T.ink2 } }] }),
+      }, xoMarks, compact);
+      const value = $('#sec-val-offaxis');
+      if (value) value.textContent = ready ? `±${fmt(o.window_deviation_db)} dB` : '…';
       break;
     }
     case 'box': {
@@ -566,7 +619,7 @@ export function renderChart() {
 
   if (state.dualScope) {
     let secKey = state.secChart || 'port';
-    if (isSubMode && (secKey === 'box' || secKey === 'diff')) secKey = 'port';
+    if (isSubMode && ['box', 'diff', 'offaxis'].includes(secKey)) secKey = 'port';
     const secSpec = isSubMode
       ? buildSubChart(r, secKey, true)
       : buildFullRangeChart(r, secKey, true);
@@ -577,9 +630,15 @@ export function renderChart() {
     if (h2) h2.innerHTML = '';
   }
 
-  const explainKey = state.dualScope ? 'spl' : state.chart;
+  const offAxisValue = $('#sec-val-offaxis');
+  if (offAxisValue && !extraCurves.get(r)?.['/api/offaxis']) offAxisValue.textContent = '—';
+  const spread = state.showSpread && !isSubMode ? fetchCurves(r, '/api/confidence') : null;
+  const spreadHtml = spread?.f3_hz
+    ? `<p><b>Build spread:</b> F3 ${fmt(spread.f3_hz[0], 0)}–${fmt(spread.f3_hz[1], 0)} Hz, response ±${fmt(spread.deviation_db[0])} to ±${fmt(spread.deviation_db[1])} dB. ${esc(spread.assumptions)}</p>`
+    : '';
+  const explainKey = state.dualScope && state.secChart !== 'offaxis' ? 'spl' : (state.dualScope ? 'offaxis' : state.chart);
   const [title, desc, math] = EXPLAIN[explainKey] || ['', '', ''];
   $('#chart-explain').innerHTML = isSubMode
     ? '<p class="hint">Subwoofer response in half-space with active low-pass &amp; subsonic filters. Drag the purple <b>fb</b> handle directly on the plot to retune.</p>'
-    : `<b>${title}:</b> ${desc}<details><summary>Show the math</summary><pre>${esc(math)}</pre></details>`;
+    : `<b>${title}:</b> ${desc}<details><summary>Show the math</summary><pre>${esc(math)}</pre></details>${spreadHtml}`;
 }

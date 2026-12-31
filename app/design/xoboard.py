@@ -14,6 +14,8 @@ from typing import Any
 
 import ezdxf
 
+from .pcb_router import BRIDGE_W, GND_W, POWER_W, SIGNAL_W, route_board
+
 # Orthogonal coil orientation cycle (Troels Gravesen rule) to avoid mutual inductance between coils
 COIL_ORIENTATIONS = ("flat-Z", "vert-X", "vert-Y")
 
@@ -377,7 +379,6 @@ def _layout_subset(
     y_cursor = margin + 4.0
     placed: list[dict[str, Any]] = []
     terminals: list[dict[str, Any]] = []
-    vias: list[dict[str, Any]] = []
     max_x = x_start + min_slot_w
 
     terminals.append({"ref": "IN+", "net": "IN+", "x": margin + 5.0, "y": margin + 15.0, "kind": "in_pos"})
@@ -438,54 +439,6 @@ def _layout_subset(
         {"x": round(board_w - 7.5, 2), "y": round(board_h - 7.5, 2), "d": 4.2},
     ]
 
-    tracks: list[dict[str, Any]] = []
-    net_anchors: dict[str, list[tuple[float, float]]] = {}
-    for tm in terminals:
-        net_anchors.setdefault(tm["net"], []).append((tm["x"], tm["y"]))
-
-    for c in placed:
-        for side_pads, net_name in ((c["pads_a"], c["net_a"]), (c["pads_b"], c["net_b"])):
-            xs = sorted(p["x"] for p in side_pads)
-            py = side_pads[0]["y"]
-            if len(xs) >= 2:
-                for lyr in ("F.Cu", "B.Cu"):
-                    tracks.append({"net": net_name, "x1": xs[0], "y1": py, "x2": xs[-1], "y2": py, "w": 4.2, "layer": lyr})
-            net_anchors.setdefault(net_name, []).append((round((xs[0] + xs[-1]) / 2.0, 2), py))
-
-    gnd_bus_y = round(board_h - 13.0, 2)
-    in_bus_x = round(margin + 15.5, 2)
-    for net, pts in net_anchors.items():
-        if len(pts) < 2:
-            continue
-        is_heavy = net in ("IN+", "GND") or net.startswith("W_")
-        width_mm = 6.0 if is_heavy else 3.5
-        layer = "B.Cu" if net == "GND" else "F.Cu"
-        if net == "GND":
-            xs = sorted(p[0] for p in pts)
-            tracks.append({"net": net, "x1": round(xs[0], 2), "y1": gnd_bus_y, "x2": round(xs[-1], 2), "y2": gnd_bus_y, "w": 6.5, "layer": layer})
-            for px, py in pts:
-                tracks.append({"net": net, "x1": round(px, 2), "y1": round(py, 2), "x2": round(px, 2), "y2": gnd_bus_y, "w": 4.5, "layer": layer})
-                vias.append({"x": round(px - 1.4, 2), "y": gnd_bus_y, "d": 0.8, "pad": 1.8, "net": "GND"})
-                vias.append({"x": round(px + 1.4, 2), "y": gnd_bus_y, "d": 0.8, "pad": 1.8, "net": "GND"})
-        elif net == "IN+":
-            ys = sorted(p[1] for p in pts)
-            tracks.append({"net": net, "x1": in_bus_x, "y1": round(ys[0], 2), "x2": in_bus_x, "y2": round(ys[-1], 2), "w": 6.0, "layer": layer})
-            for px, py in pts:
-                tracks.append({"net": net, "x1": in_bus_x, "y1": round(py, 2), "x2": round(px, 2), "y2": round(py, 2), "w": 5.0, "layer": layer})
-                vias.append({"x": in_bus_x, "y": round(py, 2), "d": 0.8, "pad": 1.8, "net": "IN+"})
-        else:
-            ordered = sorted(pts, key=lambda p: (p[1], p[0]))
-            for (x1, y1), (x2, y2) in zip(ordered, ordered[1:]):
-                if abs(x1 - x2) < 0.1 and abs(y1 - y2) < 0.1:
-                    continue
-                if abs(y1 - y2) < 0.2 or abs(x1 - x2) < 0.2:
-                    tracks.append({"net": net, "x1": round(x1, 2), "y1": round(y1, 2), "x2": round(x2, 2), "y2": round(y2, 2), "w": width_mm, "layer": layer})
-                else:
-                    my = round((y1 + y2) / 2.0, 2)
-                    tracks.append({"net": net, "x1": round(x1, 2), "y1": round(y1, 2), "x2": round(x1, 2), "y2": my, "w": width_mm, "layer": layer})
-                    tracks.append({"net": net, "x1": round(x1, 2), "y1": my, "x2": round(x2, 2), "y2": my, "w": width_mm, "layer": layer})
-                    tracks.append({"net": net, "x1": round(x2, 2), "y1": my, "x2": round(x2, 2), "y2": round(y2, 2), "w": width_mm, "layer": layer})
-
     coils = [c for c in placed if c["type"] == "L"]
     min_coil_mm = None
     coil_ok = True
@@ -527,7 +480,7 @@ def _layout_subset(
     w_cut = float((drivers.get("woofer") or {}).get("cutout_d_mm") or 0)
     fits_cutout = (min(board_w, board_h) <= w_cut - 8.0) if w_cut > 0 else False
 
-    pth_count = sum(len(c["pads_a"]) + len(c["pads_b"]) for c in placed) + len(terminals) + len(vias)
+    pth_count = sum(len(c["pads_a"]) + len(c["pads_b"]) for c in placed) + len(terminals)
     npth_count = len(mount_holes) + sum(len(c["zip_holes"]) for c in placed)
     area_dm2 = (board_w * board_h) / 10000.0
     est_pcb_eur = round(14.0 + area_dm2 * 6.5, 0)
@@ -543,8 +496,9 @@ def _layout_subset(
         "components": placed,
         "terminals": terminals,
         "mount_holes": mount_holes,
-        "vias": vias,
-        "tracks": tracks,
+        "vias": [],
+        "tracks": [],
+        "copper_problems": ["copper not routed"],
         "stats": {
             "component_count": len(placed),
             "coil_count": len(coils),
@@ -573,7 +527,7 @@ def _layout_subset(
             "copper_ok": bass_amp_2oz >= 1.5 * i_peak_a,
             "pth_count": pth_count,
             "npth_count": npth_count,
-            "via_count": len(vias),
+            "via_count": 0,
         },
     }
 
@@ -869,10 +823,18 @@ def place_boards_3d(boards: list[dict[str, Any]], result: dict[str, Any]) -> dic
     }
 
 
-def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") -> dict[str, Any]:
+def _route_copper(board: dict[str, Any]) -> None:
+    route_board(board)
+    st = board["stats"]
+    st["via_count"] = len(board["vias"])
+    st["pth_count"] += len(board["vias"])
+
+
+def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto", route: bool = True) -> dict[str, Any]:
     """Build either 1 unified crossover board sized for the cabinet OR 1 board per driver, with 3D collision-free placement.
     In 'auto' mode: fits on 1 single board whenever a collision-free 3D interior placement exists; automatically
-    switches to 1 board per driver when compact walls or internal obstacles (port, mid chamber, woofer) block a single board."""
+    switches to 1 board per driver when compact walls or internal obstacles (port, mid chamber, woofer) block a single board.
+    `route=False` skips the copper: simulations only need the board size and position."""
     xo_parts = result.get("crossover_parts") or {}
     x = result.get("design", {}).get("crossover") or {}
     g = result.get("geometry") or {}
@@ -950,6 +912,10 @@ def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") ->
         bd["stats"]["port_clearance_mm"] = pl["port_clearance_mm"]
         bd["stats"]["magnet_dist_mm"] = pl["magnet_dist_mm"]
 
+    if route:
+        for bd in boards:
+            _route_copper(bd)
+
     total_vol_pcb_L = round(sum(b["stats"]["volume_pcb_L"] for b in boards), 3)
     total_vol_ply_L = round(sum(b["stats"]["volume_ply_L"] for b in boards), 3)
     walls_used = sorted({pl["wall"] for pl in p3d["placements"] if pl["wall"] != "none"})
@@ -989,6 +955,7 @@ def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") ->
             "fits_3d": bool(p3d["all_ok"]),
             "collisions": p3d["collisions"],
             "fits_cutout": all(b["stats"]["fits_cutout"] for b in boards),
+            "pcb_ok": not any(b["copper_problems"] for b in boards),
             "coil_ok": all(b["stats"]["coil_ok"] for b in boards),
             "volume_pcb_L": total_vol_pcb_L,
             "volume_ply_L": total_vol_ply_L,
@@ -996,11 +963,6 @@ def layout_crossover_boards(result: dict[str, Any], split_mode: str = "auto") ->
             "est_pcb_eur": sum(b["stats"]["est_pcb_eur"] for b in boards),
         },
     }
-
-
-def layout_crossover_board(result: dict[str, Any]) -> dict[str, Any]:
-    """Convenience wrapper returning the primary auto-fitted layout (1 board or per-driver set)."""
-    return layout_crossover_boards(result, "auto")
 
 
 # ================================================================== Option 1: 1:1 Plywood SVG & CNC DXF
@@ -1183,6 +1145,9 @@ def _gerber_header(title: str, apertures: list[str]) -> list[str]:
     ]
 
 
+_TRACK_APERTURE = {SIGNAL_W: "D13*", BRIDGE_W: "D14*", POWER_W: "D15*", GND_W: "D16*"}
+
+
 def _gerber_copper(board: dict[str, Any], layer: str) -> str:
     H = board["board_h"]
     lines = _gerber_header(layer, [
@@ -1192,7 +1157,7 @@ def _gerber_copper(board: dict[str, Any], layer: str) -> str:
         "%ADD13C,3.5000*%",        # Mid/Tweeter 2-oz trace (3.5 mm -> ~9.8 A @ dT 10C)
         "%ADD14C,4.5000*%",        # Pad-bridge / GND drop 2-oz trace
         "%ADD15C,6.0000*%",        # Woofer / IN+ 2-oz power trace (6.0 mm -> ~14.5 A @ dT 10C)
-        "%ADD16C,6.5000*%",        # Main B.Cu GND bus rail
+        "%ADD16C,6.5000*%",        # GND 2-oz trace
     ])
     lines.append("D10*")
     for c in board["components"]:
@@ -1207,15 +1172,7 @@ def _gerber_copper(board: dict[str, Any], layer: str) -> str:
     for tr in board["tracks"]:
         if tr["layer"] != layer:
             continue
-        if tr["w"] >= 6.2:
-            ap = "D16*"
-        elif tr["w"] >= 5.0:
-            ap = "D15*"
-        elif tr["w"] >= 4.0:
-            ap = "D14*"
-        else:
-            ap = "D13*"
-        lines.append(ap)
+        lines.append(_TRACK_APERTURE[tr["w"]])
         lines.append(f"X{_gcoord(tr['x1'])}Y{_gcoord(H - tr['y1'])}D02*")
         lines.append(f"X{_gcoord(tr['x2'])}Y{_gcoord(H - tr['y2'])}D01*")
     lines.append("M02*")
@@ -1362,7 +1319,7 @@ def _write_gerber_set(zf: zipfile.ZipFile, board: dict[str, Any], prefix: str = 
         f"\nFab Settings (JLCPCB / PCBWay / Eurocircuits):\n"
         f"  - Layers: 2 (FR-4, 1.6 mm)\n"
         f"  - Copper weight: 2 oz (70 um) — bass/IN+ 6.0 mm ({st['bass_amp_2oz']} A @ dT 10C, ~{st['dcr_per_100mm_mohm']} mOhm/100mm)\n"
-        f"  - Mid/Tweeter traces: 3.5 mm ({st['mid_amp_2oz']} A @ dT 10C); GND bus: 6.5 mm B.Cu\n"
+        f"  - Mid/Tweeter traces: 3.5 mm ({st['mid_amp_2oz']} A @ dT 10C); GND: 6.5 mm\n"
         f"  - Surface finish: HASL lead-free or ENIG\n"
         f"\nDrill Files (separated per fab DFM rules):\n"
         f"  - Drill_PTH.xln  : Plated holes — T1 0.8mm stitching vias ({st['via_count']}x), T2 1.8mm component leads, T3 2.2mm terminals\n"
@@ -1380,10 +1337,18 @@ def _write_gerber_set(zf: zipfile.ZipFile, board: dict[str, Any], prefix: str = 
     zf.writestr(f"{prefix}README_FAB.txt", readme)
 
 
+def _require_clean_copper(boards: list[dict[str, Any]]) -> None:
+    problems = [f"{b['name']}: {p}" for b in boards for p in b["copper_problems"]]
+    if problems:
+        raise ValueError("This crossover PCB cannot be routed safely, so it is not exported. Use the plywood board or "
+                         "another split. " + "; ".join(problems))
+
+
 def universal_pcb_gerber_zip(board: dict[str, Any]) -> bytes:
     """Option 2: Fab-ready Gerber RS-274X + separate PTH/NPTH Excellon Drill ZIP (single board or per-driver folders)."""
     buf = io.BytesIO()
     boards = _board_list(board)
+    _require_clean_copper(boards)
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         if len(boards) == 1:
             _write_gerber_set(zf, boards[0], "")
@@ -1396,6 +1361,7 @@ def universal_pcb_gerber_zip(board: dict[str, Any]) -> bytes:
 def universal_pcb_kicad(board: dict[str, Any]) -> str:
     """Option 2: Editable KiCad 8 .kicad_pcb file (uses primary board when single; for multi-board passes individual board)."""
     board = _board_list(board)[0]
+    _require_clean_copper([board])
     W, H = board["board_w"], board["board_h"]
     nets = sorted({tr["net"] for tr in board["tracks"]} | {tm["net"] for tm in board["terminals"]})
     net_id = {n: i + 1 for i, n in enumerate(nets)}

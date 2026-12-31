@@ -78,6 +78,20 @@ export function esc(str) {
   return String(str ?? '').replace(/[&<>"]/g, (ch) => map[ch]);
 }
 
+/** Shop links come from user-supplied drivers: only web links may become an href. */
+export const safeUrl = (url) => (/^https?:\/\//i.test(url || '') ? esc(url) : '');
+
+/** A slot port is cut from the front baffle only; the setting changed last wins. */
+export function keepPortBuildable(port, changed) {
+  if (port.shape !== 'slot' || (port.location || 'front') === 'front') return;
+  if (changed === 'shape') {
+    port.location = 'front';
+  } else {
+    port.shape = 'round';
+    port.slot_w_mm = null;
+  }
+}
+
 export const store = {
   get(key, fallback) {
     try {
@@ -109,6 +123,7 @@ export const state = {
   secChart: 'port',
   dualScope: true,
   pinnedRef: null,
+  showSpread: false,
   solo: null,
   mute: {},
   wbOrder: ['cad', 'plot', 'insp'],

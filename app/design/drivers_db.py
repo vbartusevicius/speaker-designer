@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from pathlib import Path
@@ -9,6 +10,9 @@ from typing import Any, Callable, Optional
 
 from ..physics.driver import Driver
 from . import catalog
+from .files import write_text_atomic
+
+logger = logging.getLogger(__name__)
 
 BUILTIN_PATH = Path(__file__).resolve().parent.parent / "data" / "drivers.json"
 
@@ -94,13 +98,11 @@ class DriverRepository:
 
     def save_custom(self, d: dict[str, Any]) -> Driver:
         drv = Driver.from_dict({**d, "custom": True})
-        _ = drv.Qts, drv.Bl  # validate numerics
+        drv.to_dict()  # every derived value must compute before anything is stored
         with self._lock:
             items = [x for x in self._load_custom() if x["id"] != drv.id]
             items.append({k: v for k, v in drv.__dict__.items()})
-            p = self._custom_path_fn()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps({"drivers": items}, indent=2))
+            write_text_atomic(self._custom_path_fn(), json.dumps({"drivers": items}, indent=2))
             self._cache_key = None
         return drv
 
@@ -110,7 +112,7 @@ class DriverRepository:
             keep = [x for x in items if x["id"] != driver_id]
             if len(keep) == len(items):
                 return False
-            self._custom_path_fn().write_text(json.dumps({"drivers": keep}, indent=2))
+            write_text_atomic(self._custom_path_fn(), json.dumps({"drivers": keep}, indent=2))
             self._cache_key = None
         return True
 
@@ -122,8 +124,8 @@ class DriverRepository:
                 catalog.fetch_live_price(url)
                 self._cache_key = None
                 drv = self.require(driver_id)
-            except Exception:
-                pass
+            except (OSError, ValueError) as e:
+                logger.warning("no live price for %s: %s", driver_id, e)
         return drv
 
 
@@ -148,6 +150,10 @@ def save_custom(d: dict[str, Any]) -> Driver:
 
 def delete_custom(driver_id: str) -> bool:
     return REPO.delete_custom(driver_id)
+
+
+def shop_urls() -> set[str]:
+    return {url for d in all_drivers().values() if (url := (d.shop or {}).get("url"))}
 
 
 def import_from_driver_base(db_id: str, fetch_price: bool = False) -> Driver:

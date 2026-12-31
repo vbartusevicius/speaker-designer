@@ -19,6 +19,14 @@ def deep_merge(base: dict, over: dict | None) -> dict:
     return out
 
 
+def bounded(name: str, value: object, lo: float, hi: float) -> float:
+    """Reject a request value outside lo..hi (NaN included) before it can cost memory or CPU time."""
+    number = float(value)  # type: ignore[arg-type]
+    if not lo <= number <= hi:
+        raise ValueError(f"{name} must be between {lo:g} and {hi:g}, got {number:g}")
+    return number
+
+
 def mag_db(x) -> np.ndarray:
     return 20 * np.log10(np.abs(x) + 1e-30)
 

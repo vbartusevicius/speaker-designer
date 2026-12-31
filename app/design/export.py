@@ -12,7 +12,7 @@ import ezdxf
 from dataclasses import dataclass
 from typing import Callable
 
-from . import xoboard
+from . import dsp, sheets, xoboard
 
 LAYERS = {"OUTLINE": 7, "CUT_THROUGH": 1, "POCKET": 5, "DRILL": 3, "CENTER": 8, "TEXT": 2, "CHAMFER_REAR": 6}
 
@@ -22,13 +22,16 @@ class ExportSpec:
     media_type: str
     filename: str
     render: Callable[[dict, list[dict]], bytes | str]
+    needs_board: bool = False  # render gets a `crossover_board` instead of the simulation result
 
 
-def _require_xo_board(r: dict) -> dict:
-    board = xoboard.layout_crossover_board(r)
-    if not board.get("available"):
-        raise ValueError(board.get("reason") or "Passive crossover board unavailable")
-    return board
+def crossover_board(r: dict, split: str = "auto", board_idx: int | None = None) -> dict:
+    """The crossover board layout, or just one of its boards."""
+    layout = xoboard.layout_crossover_boards(r, split)
+    if not layout.get("available"):
+        raise ValueError(layout.get("reason") or "Passive crossover board unavailable")
+    boards = layout["boards"]
+    return boards[board_idx] if board_idx is not None and 0 <= board_idx < len(boards) else layout
 
 
 def _build_exporters() -> dict[str, ExportSpec]:
@@ -37,11 +40,17 @@ def _build_exporters() -> dict[str, ExportSpec]:
         "svg": ExportSpec("image/svg+xml", "template.svg", lambda _r, parts: svg_part(parts[0])),
         "cutlist": ExportSpec("text/csv", "cutlist.csv", lambda _r, parts: cutlist_csv(parts)),
         "build": ExportSpec("text/markdown", "BUILD.md", lambda r, parts: build_notes(r, parts)),
+        "dsp": ExportSpec("application/zip", "dsp_settings.zip", lambda r, _p: dsp.dsp_zip(r)),
+        "cnc_note": ExportSpec("text/markdown", "CNC_ORDER.md", lambda _r, parts: sheets.cnc_order_note(parts)),
         "zip": ExportSpec("application/zip", "speaker_project.zip", lambda r, parts: project_zip(r, parts)),
-        "xo_board_svg": ExportSpec("image/svg+xml", "crossover_plywood_1to1.svg", lambda r, _p: xoboard.plywood_board_svg(_require_xo_board(r), standalone=True)),
-        "xo_board_dxf": ExportSpec("application/dxf", "crossover_plywood.dxf", lambda r, _p: xoboard.plywood_board_dxf(_require_xo_board(r))),
-        "xo_gerber_zip": ExportSpec("application/zip", "crossover_universal_pcb_gerbers.zip", lambda r, _p: xoboard.universal_pcb_gerber_zip(_require_xo_board(r))),
-        "xo_kicad_pcb": ExportSpec("text/plain", "crossover_universal.kicad_pcb", lambda r, _p: xoboard.universal_pcb_kicad(_require_xo_board(r))),
+        "xo_board_svg": ExportSpec("image/svg+xml", "crossover_plywood_1to1.svg",
+                                   lambda board, _p: xoboard.plywood_board_svg(board, standalone=True), needs_board=True),
+        "xo_board_dxf": ExportSpec("application/dxf", "crossover_plywood.dxf",
+                                   lambda board, _p: xoboard.plywood_board_dxf(board), needs_board=True),
+        "xo_gerber_zip": ExportSpec("application/zip", "crossover_universal_pcb_gerbers.zip",
+                                    lambda board, _p: xoboard.universal_pcb_gerber_zip(board), needs_board=True),
+        "xo_kicad_pcb": ExportSpec("text/plain", "crossover_universal.kicad_pcb",
+                                   lambda board, _p: xoboard.universal_pcb_kicad(board), needs_board=True),
     }
 
 
@@ -83,6 +92,14 @@ def build_parts(result: dict, drivers: dict) -> list[dict]:
         feats += _driver_features(M, pos["mid"], "mid", bt)
     if T:
         feats += _driver_features(T, pos["tweeter"], "tweeter", bt)
+    if g["mode"] != "fit":
+        back_w, back_h = g["int_w"], g["int_h"]
+    elif g["back_mode"] == "replace_inside":
+        back_w, back_h = g["int_w"] - 1, g["int_h"] - 1
+    elif g["back_mode"] == "replace_outside":
+        back_w, back_h = g["outer_w"], g["outer_h"]
+    else:  # the existing back stays: port holes are marked from inside
+        back_w, back_h = g["int_w"], g["int_h"]
     back_feats = []
     if port and port["shape"] == "round":
         for i, p in enumerate(pos.get("port", [])):
@@ -90,8 +107,8 @@ def build_parts(result: dict, drivers: dict) -> list[dict]:
                 feats.append(_feat("through", p["x"], p["y"], port["outer_d_mm"] + 0.5, bt, f"port{i + 1} (tube OD)"))
                 feats.append(_feat("center", p["x"], p["y"], 10, None, "port"))
             elif port["location"] == "rear":
-                back_feats.append(_feat("through", g["baffle_w"] - p["x"] - g["open_x"], p["y"] - g["open_y"],
-                                        port["outer_d_mm"] + 0.5, g["back_t"], f"port{i + 1}"))
+                back_feats.append(_feat("through", g["baffle_w"] - p["x"] - g["open_x"] + (back_w - g["int_w"]) / 2,
+                                        p["y"] - g["open_y"] + (back_h - g["int_h"]) / 2, port["outer_d_mm"] + 0.5, g["back_t"], f"port{i + 1}"))
     elif port and port["shape"] == "slot" and port["location"] == "front":
         feats.append({"op": "rect", "x": g["open_x"] + (g["open_w"] - port["slot_w_mm"]) / 2, "y": g["open_y"],
                       "w": port["slot_w_mm"], "h": port["slot_h_mm"], "label": "slot port opening"})
@@ -102,17 +119,14 @@ def build_parts(result: dict, drivers: dict) -> list[dict]:
     parts.append({"name": "Front baffle RIGHT", "qty": 1, "w": g["baffle_w"], "h": g["baffle_h"], "t": bt,
                   "material": "MDF", "features": mirrored, "notes": "Mirror of left: tweeter on the inner (left) side."})
     term = {"op": "rect", "x": 0, "y": 0, "w": 80, "h": 80, "label": "terminal plate cut-out"}
-    if g["mode"] == "fit":
-        if g["back_mode"] == "replace_inside":
-            bw, bh = g["int_w"] - 1, g["int_h"] - 1
-        else:
-            bw, bh = g["outer_w"], g["outer_h"]
-    else:
-        bw, bh = g["int_w"], g["int_h"]
-    term.update(x=round(bw / 2 - 40, 1), y=round(min(60, bh / 4), 1))
+    term.update(x=round(back_w / 2 - 40, 1), y=round(min(60, back_h / 4), 1))
     if g["back_mode"] not in ("keep", "solid") or g["mode"] != "fit":
-        parts.append({"name": "Back panel", "qty": 2, "w": bw, "h": bh, "t": 18, "material": "MDF",
+        parts.append({"name": "Back panel", "qty": 2, "w": back_w, "h": back_h, "t": g["back_t"], "material": "MDF",
                       "features": back_feats + [term], "notes": "Seen from inside. Glue + screw, seal edges airtight."})
+    elif back_feats:
+        parts.append({"name": "Back drilling template", "qty": 2, "w": back_w, "h": back_h, "t": g["back_t"],
+                      "material": "existing back", "features": back_feats, "template": True,
+                      "notes": "Interior view of the existing back. Mirror X for the right cabinet."})
     if port and port["location"] == "bottom":
         hf = [_feat("through", p["x"], p["z"], port["outer_d_mm"] + 0.5, None, f"port{i + 1} (tube OD)")
               for i, p in enumerate(pos.get("port", []))]
@@ -121,9 +135,10 @@ def build_parts(result: dict, drivers: dict) -> list[dict]:
                       "material": "existing bottom", "features": hf, "template": True,
                       "notes": "Interior plan view: x from LEFT inner wall, y = depth from the baffle. Mirror X for the right cabinet."})
     if g["mode"] == "free":
+        depth = g["outer_d"] - g["baffle_t"]  # full-size baffle on the front edges, back panel set in between
         parts += [
-            {"name": "Side panel", "qty": 4, "w": g["outer_d"] - 2 * g["wall_t"], "h": g["outer_h"], "t": g["wall_t"], "material": "MDF", "features": []},
-            {"name": "Top / bottom panel", "qty": 4, "w": g["int_w"], "h": g["outer_d"] - 2 * g["wall_t"], "t": g["wall_t"], "material": "MDF", "features": []},
+            {"name": "Side panel", "qty": 4, "w": depth, "h": g["outer_h"], "t": g["wall_t"], "material": "MDF", "features": []},
+            {"name": "Top / bottom panel", "qty": 4, "w": g["int_w"], "h": depth, "t": g["wall_t"], "material": "MDF", "features": []},
         ]
     if ch:
         iw, ih, cd, cw = ch["inner_w"], ch["inner_h"], ch["inner_depth"], ch["wall"]
@@ -283,6 +298,8 @@ def build_notes(result: dict, parts: list[dict]) -> str:
               ("Measure at the listening seat (REW + calibrated mic), then set phase, low-pass and level." if result.get("system") == "sub"
                else "Measure in room (REW + calibrated mic), then refine crossover levels/EQ.")]
     L += [f"{i + 1}. {s}" for i, s in enumerate(steps)]
+    if result["dsp"]:
+        L += ["", "## DSP settings per speaker", "", *dsp.settings_table(result["dsp"])]
     sol = result.get("soldering") or {}
     if result.get("crossover_parts"):
         L += ["", "## Crossover parts per speaker" + (" - SOLDERING REQUIRED" if sol.get("required") else ""), ""]
@@ -316,13 +333,21 @@ def project_zip(result: dict, parts: list[dict]) -> bytes:
             z.writestr(f"svg/{slug}.svg", svg_part(p))
         z.writestr("cutlist.csv", cutlist_csv(parts))
         z.writestr("BUILD.md", build_notes(result, parts))
+        z.writestr("CNC_ORDER.md", sheets.cnc_order_note(parts))
+        z.writestr("sheet_layout.svg", sheets.plan_svg(sheets.cutting_plan(parts)))
+        if result["dsp"]:
+            for name, text in dsp.dsp_files(result).items():
+                z.writestr(f"dsp/{name}", text)
         z.writestr("design.json", json.dumps(result["design"], indent=1))
-        xo_board = xoboard.layout_crossover_board(result)
+        xo_board = xoboard.layout_crossover_boards(result)
         if xo_board.get("available"):
             z.writestr("crossover/plywood_board_1to1.svg", xoboard.plywood_board_svg(xo_board, standalone=True))
             z.writestr("crossover/plywood_board.dxf", xoboard.plywood_board_dxf(xo_board))
-            z.writestr("crossover/universal_pcb_gerbers.zip", xoboard.universal_pcb_gerber_zip(xo_board))
-            z.writestr("crossover/universal_pcb.kicad_pcb", xoboard.universal_pcb_kicad(xo_board))
+            if xo_board["stats"]["pcb_ok"]:
+                z.writestr("crossover/universal_pcb_gerbers.zip", xoboard.universal_pcb_gerber_zip(xo_board))
+                z.writestr("crossover/universal_pcb.kicad_pcb", xoboard.universal_pcb_kicad(xo_board))
+            else:
+                z.writestr("crossover/PCB_NOT_EXPORTED.txt", "The PCB could not be routed without shorts or gaps. Use the plywood board.\n")
     return buf.getvalue()
 
 

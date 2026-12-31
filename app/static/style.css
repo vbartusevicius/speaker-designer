@@ -2017,6 +2017,7 @@ tr.total td { font-weight: 700; border-top: 2px solid var(--line-strong); }
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
+.part svg { max-width: 100%; height: auto; }
 .part .cap span { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-2); }
 
 .checklist { list-style: none; padding: 0; margin: 0; }
@@ -2030,6 +2031,7 @@ tr.total td { font-weight: 700; border-top: 2px solid var(--line-strong); }
 .checklist li.done span { text-decoration: line-through; color: var(--ink-3); }
 .checklist h4 { margin: 12px 0 4px; font-size: 12.5px; color: var(--acc-2); }
 
+.sheet-plan svg { width: 100%; max-width: 900px; height: auto; background: #fff; border-radius: 6px; }
 .schem {
   overflow: auto;
   background: var(--cad-schem-bg);

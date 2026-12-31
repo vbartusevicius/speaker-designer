@@ -8,6 +8,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, asdict
 
+from .utils import bounded
+
+MAX_SIDE_MM = 3000.0
+
 DEFAULT_FIT = {
     "mode": "fit",
     "inner_w": 500.0, "inner_h": 400.0, "inner_d": 350.0,
@@ -50,15 +54,15 @@ class Geometry:
 
 def geometry(cab: dict) -> Geometry:
     c = {**DEFAULT_FIT, **(cab or {})}
-    t = float(c["wall_t"])
-    bt = float(c["baffle_t"])
+    t = bounded("wall_t", c["wall_t"], 1, 100)
+    bt = bounded("baffle_t", c["baffle_t"], 1, 100)
     if c["mode"] == "free":
-        ow, oh, od = float(c["outer_w"]), float(c["outer_h"]), float(c["outer_d"])
+        ow, oh, od = (bounded(k, c[k], 2 * t + 10, MAX_SIDE_MM) for k in ("outer_w", "outer_h", "outer_d"))
         iw, ih = ow - 2 * t, oh - 2 * t
         idp = od - bt - t
         return Geometry("free", ow, oh, bt, t, t, iw, ih, iw, ih, idp, t, t,
                         iw * ih * idp * 1e-6, ow, oh, od, float(c["bracing_pct"]), float(c["fill"]), "new")
-    iw, ih, idp = float(c["inner_w"]), float(c["inner_h"]), float(c["inner_d"])
+    iw, ih, idp = (bounded(k, c[k], 10, MAX_SIDE_MM) for k in ("inner_w", "inner_h", "inner_d"))
     ov = float(c["baffle_overlay"])
     back_loss = float(c["back_new_t"]) if c["back"] == "replace_inside" else 0.0
     gain = max(0.0, float(c["door_recess"]) - bt)

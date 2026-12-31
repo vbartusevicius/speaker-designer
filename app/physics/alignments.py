@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from typing import Callable
 
 import numpy as np
 
@@ -47,25 +48,31 @@ def _key(d: Driver, *a):
     return (d.id, d.Fs, d.Qms, d.Qes, d.Vas_L, d.Sd_cm2, d.Re, d.fmax) + tuple(round(x, 2) if isinstance(x, float) else x for x in a)
 
 
-def optimise_vented(d: Driver, vb_L: float, n: int = 1, max_peak_db: float = 1.0,
-                    port_area_cm2: float = 50.0, Ql: float = 7.0, fill: float = 0.3) -> dict:
-    k = _key(d, "v", vb_L, n, max_peak_db, port_area_cm2, Ql, fill)
-    if k not in _CACHE:
+def _cached(key: tuple, compute: Callable[[], dict]) -> dict:
+    hit = _CACHE.get(key)  # one read: another thread may clear the cache at any moment
+    if hit is None:
+        hit = compute()
         if len(_CACHE) > 5000:
             _CACHE.clear()
-        _CACHE[k] = _optimise_vented(d, vb_L, n, max_peak_db, port_area_cm2, Ql, fill)
-    return dict(_CACHE[k])
+        _CACHE[key] = hit
+    return dict(hit)
+
+
+def optimise_vented(d: Driver, vb_L: float, n: int = 1, max_peak_db: float = 1.0,
+                    port_area_cm2: float = 50.0, Ql: float = 7.0, fill: float = 0.3, fb_step: float = 0.5) -> dict:
+    return _cached(_key(d, "v", vb_L, n, max_peak_db, port_area_cm2, Ql, fill, fb_step),
+                   lambda: _optimise_vented(d, vb_L, n, max_peak_db, port_area_cm2, Ql, fill, fb_step))
 
 
 def _optimise_vented(d: Driver, vb_L: float, n: int = 1, max_peak_db: float = 1.0,
-                     port_area_cm2: float = 50.0, Ql: float = 7.0, fill: float = 0.3) -> dict:
+                     port_area_cm2: float = 50.0, Ql: float = 7.0, fill: float = 0.3, fb_step: float = 0.5) -> dict:
     """Sweep the tuning for a fixed volume; pick the lowest F3 with passband peak <= max_peak_db.
 
     Uses Le=0 so the bass alignment is judged without voice-coil roll-off.
     """
     f = freq_axis(10, 1000, 220)
     best = None
-    for fb in np.arange(max(15.0, 0.55 * d.Fs), 2.2 * d.Fs, 0.5):
+    for fb in np.arange(max(15.0, 0.55 * d.Fs), 2.2 * d.Fs, fb_step):
         leff = port_length_mm(vb_L * (1 + 0.2 * fill), fb, port_area_cm2, end_correction=0.0)
         box = Box("vented", vb_L, fb, port_area_cm2, leff, Ql=Ql, fill=fill)
         m = bass_metrics(simulate(d, box, f, n=n, use_le=False, breakup=False), d)
@@ -79,10 +86,7 @@ def _optimise_vented(d: Driver, vb_L: float, n: int = 1, max_peak_db: float = 1.
 
 
 def sealed_metrics(d: Driver, vb_L: float, n: int = 1, fill: float = 0.6) -> dict:
-    k = _key(d, "s", vb_L, n, fill)
-    if k not in _CACHE:
-        _CACHE[k] = _sealed_metrics(d, vb_L, n, fill)
-    return dict(_CACHE[k])
+    return _cached(_key(d, "s", vb_L, n, fill), lambda: _sealed_metrics(d, vb_L, n, fill))
 
 
 def _sealed_metrics(d: Driver, vb_L: float, n: int = 1, fill: float = 0.6) -> dict:

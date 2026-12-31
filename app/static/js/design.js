@@ -1,7 +1,7 @@
 /* Step 2: driver goals & rankings, active driver cards, auto crossover tuning, optimize/BEM, baffle layout, and port UI. */
 import {
   $, $$, COL, PRESETS, STYLE_NAME, actions, api, changeSummary, clone, deepMerge, deltaBadge,
-  esc, eur, fmt, grade, isSub, markChange, minWeb, persist, resetAuto, resetXo, state, store, term,
+  esc, eur, fmt, grade, isSub, keepPortBuildable, markChange, minWeb, persist, resetAuto, resetXo, state, store, term,
 } from './state.js';
 import { driverSpecLine, sizeLabel } from './catalog.js';
 import { renderChart, resizeCharts } from './charts.js';
@@ -82,6 +82,7 @@ export function initGoals() {
           } else {
             state.design.box.type = 'auto';
             state.design.box.port.location = g.port;
+            keepPortBuildable(state.design.box.port, 'location');
           }
           state.design.box.fb = null;
           state.design.box.port.d_mm = null;
@@ -272,9 +273,7 @@ export async function ensureCrossoverTuned(silent = true) {
   try {
     const res = await api('/api/tune', state.design);
     if (xoSig() !== sig) return;
-    const pos = state.design.layout.positions;
-    state.design = deepMerge(state.defaults.design, res.design);
-    if (pos) state.design.layout.positions = pos;
+    state.design.crossover = res.design.crossover;
     state.xoTunedKey = xoSig();
     actions.syncInputs();
     if (!silent) {
@@ -287,8 +286,8 @@ export async function ensureCrossoverTuned(silent = true) {
 }
 
 const OPT = {
-  tune: { url: '/api/tune', label: 'XO only', busy: 'Tuning…', keepPos: true },
-  maximize: { url: '/api/maximize', label: 'Auto-optimize', busy: 'Optimizing…', keepPos: false },
+  tune: { url: '/api/tune', label: 'XO only', busy: 'Tuning…', crossoverOnly: true },
+  maximize: { url: '/api/maximize', label: 'Auto-optimize', busy: 'Optimizing…', crossoverOnly: false },
 };
 
 async function optimizeDesign(kind = 'tune') {
@@ -305,9 +304,8 @@ async function optimizeDesign(kind = 'tune') {
     markChange(opt.label);
     state.undo = before;
 
-    const d = res.design;
-    if (opt.keepPos) d.layout.positions = state.design.layout.positions;
-    state.design = deepMerge(state.defaults.design, d);
+    if (opt.crossoverOnly) state.design.crossover = res.design.crossover;
+    else state.design = deepMerge(state.defaults.design, res.design);
     state.xoManual = false;
     state.xoTunedKey = xoSig();
     actions.syncInputs();
@@ -649,6 +647,13 @@ function initWorkbenchLayout() {
       if (state.result) renderChart();
     };
   });
+
+  $('#btn-spread').onclick = () => {
+    state.showSpread = !state.showSpread;
+    $('#btn-spread').classList.toggle('is-pinned', state.showSpread);
+    $('#btn-spread').setAttribute('aria-pressed', String(state.showSpread));
+    renderChart();
+  };
 
   const pinBtn = $('#btn-pin-ab');
   if (pinBtn) {
@@ -1237,6 +1242,7 @@ function renderSelectedInspector(r) {
             bx.type = 'vented';
             bx.port.shape = k === 'slot' ? 'slot' : 'round';
             bx.port.flared = k === 'flared';
+            keepPortBuildable(bx.port, 'shape');
             if (k === 'slot') { bx.port.d_mm = null; bx.port.count = 1; }
             else { bx.port.slot_w_mm = null; }
           }
@@ -1247,7 +1253,10 @@ function renderSelectedInspector(r) {
     $$('[data-sel-ploc]').forEach((btn) => {
       btn.onclick = () => {
         const loc = btn.dataset.selPloc;
-        applyPortPatch(`port location → ${loc}`, (bx) => { bx.port.location = loc; });
+        applyPortPatch(`port location → ${loc}`, (bx) => {
+          bx.port.location = loc;
+          keepPortBuildable(bx.port, 'location');
+        });
       };
     });
 
@@ -1354,6 +1363,11 @@ export function renderDesign(r) {
     else xp.textContent = 'XO pending';
   }
 
+  const basis = $('#t-basis-pill');
+  basis.className = `pill ${r.confidence.level === 'measured' ? 'ok' : ''}`;
+  basis.textContent = `Data: ${r.confidence.level}`;
+  basis.title = r.confidence.text;
+
   const sum = changeSummary(r);
   if (state.pendingToast || (sum && Date.now() < state.txUntil + 4000)) {
     const head = state.pendingToast ? esc(state.pendingToast) : `<b>${esc(state.txLabel || 'change')}</b>`;
@@ -1365,6 +1379,7 @@ export function renderDesign(r) {
   const alerts = [
     ...r.warnings.map((w) => `<div class="alert warn">${esc(w)}</div>`),
     ...(r.notes || []).map((n) => `<div class="alert info">${esc(n)}</div>`),
+    `<div class="alert info">${esc(r.confidence.text)}</div>`,
   ];
   if (r.bem?.used) {
     alerts.push(`<div class="alert ok">3D BEM verified up to ${fmt(r.bem.f_max, 0)} Hz (edge model above).</div>`);
@@ -1380,7 +1395,7 @@ export function renderDesign(r) {
     if (!drv) return;
     if (!drv.in_stock) {
       warnCnt += 1;
-      alerts.push(`<div class="alert warn">${esc(drv.brand)} ${esc(drv.model)} (${role}) is out of stock. <button class="mini" data-rep-btn="${drv.id}" data-rep-slot="${role}">Find replacement</button></div>`);
+      alerts.push(`<div class="alert warn">${esc(drv.brand)} ${esc(drv.model)} (${role}) is out of stock. <button class="mini" data-rep-btn="${esc(drv.id)}" data-rep-slot="${role}">Find replacement</button></div>`);
     }
     if (!drv.dims_verified) {
       alerts.push(`<div class="alert info">${esc(drv.brand)} ${esc(drv.model)}: frame dimensions are estimates – check the drawing before cutting.</div>`);
@@ -1457,7 +1472,7 @@ function renderActiveDrivers(r) {
     const stockTag = drv.in_stock === false ? '<span class="tag warn">out</span>' : '<span class="tag ok">stock</span>';
 
     return `
-      <div class="ad-card ${cls}" data-slot="${slot}" data-detail-id="${drv.id}" title="Click for full datasheet specifications">
+      <div class="ad-card ${cls}" data-slot="${slot}" data-detail-id="${esc(drv.id)}" title="Click for full datasheet specifications">
         <div class="ad-info">
           <div class="ad-role"><span>${label} · ${sizeLabel(drv).replace(' dome', '')} · ${priceTxt}</span>${stockTag}</div>
           <div class="ad-name">${esc(drv.brand)} ${esc(drv.model)}</div>
@@ -1465,7 +1480,7 @@ function renderActiveDrivers(r) {
         </div>
         <div class="ad-btns">
           <button class="mini" data-pick-slot="${slot}">Change</button>
-          <button class="mini" data-rep-slot="${slot}" data-rep-id="${drv.id}">Replace</button>
+          <button class="mini" data-rep-slot="${slot}" data-rep-id="${esc(drv.id)}">Replace</button>
         </div>
       </div>`;
   }).join('') + portCard;

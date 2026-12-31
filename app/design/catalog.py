@@ -3,7 +3,9 @@ and acoustic + mechanical drop-in replacement finder.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import math
 import os
 import re
@@ -13,7 +15,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Iterable, Optional, Protocol
 
+from .files import write_text_atomic
 from .models import PriceQuote, ReplacementCandidate
+
+logger = logging.getLogger(__name__)
 
 CACHE_TTL_S = 3600.0
 
@@ -124,6 +129,8 @@ def parse_shop_html(url: str, html: str) -> Optional[dict[str, Any]]:
         if provider.matches(url):
             quote = provider.parse(url, html)
             if quote is not None:
+                if quote.currency.upper() != "EUR":
+                    raise ValueError(f"shop price is in {quote.currency}, not EUR")
                 return quote.to_dict()
     return None
 
@@ -148,10 +155,14 @@ class PriceCache:
             return self._mem[2]
         try:
             data = json.loads(p.read_text())
-            self._mem = (str(p), mt, data)
-            return data
-        except Exception:
+        except json.JSONDecodeError:
+            broken = p.with_name(p.name + ".broken")
+            logger.exception("price cache is not valid JSON: moved to %s, starting empty", broken)
+            with contextlib.suppress(FileNotFoundError):  # another request moved it first
+                p.replace(broken)
             return {}
+        self._mem = (str(p), mt, data)
+        return data
 
     def get(self, url: Optional[str]) -> Optional[dict[str, Any]]:
         return self.load().get(url) if url else None
@@ -161,8 +172,7 @@ class PriceCache:
             cache = dict(self.load())
             cache[url] = quote
             p = self.path()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(cache, indent=1))
+            write_text_atomic(p, json.dumps(cache, indent=1))
             self._mem = (str(p), p.stat().st_mtime_ns, cache)
 
     def signature(self) -> tuple[str, int]:
@@ -171,10 +181,6 @@ class PriceCache:
 
 
 PRICE_CACHE = PriceCache()
-
-
-def cached_price(url: Optional[str]) -> Optional[dict[str, Any]]:
-    return PRICE_CACHE.get(url)
 
 
 def fetch_live_price(url: str, force: bool = False, timeout: float = 10.0) -> dict[str, Any]:

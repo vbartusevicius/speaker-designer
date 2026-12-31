@@ -5,8 +5,6 @@ import math
 
 from .constants import C
 
-END_CORR = {"flanged_free": 0.732, "flanged_both": 0.850, "free_both": 0.614}
-
 
 def eq_diameter_mm(area_cm2: float) -> float:
     return math.sqrt(4 * area_cm2 * 100 / math.pi)
@@ -33,11 +31,6 @@ def tuning_hz(vb_L: float, area_cm2_total: float, leff_mm: float) -> float:
 
 def pipe_resonance_hz(leff_mm: float) -> float:
     return C / (2 * leff_mm * 1e-3)
-
-
-def min_area_cm2(sd_cm2: float, xmax_mm: float, fb: float, n_drivers: int = 1, v_limit: float = 17.0) -> float:
-    """Rule of thumb: port must carry cone volume velocity at fb with Xmax (peak) below v_limit."""
-    return n_drivers * sd_cm2 * 1e-4 * xmax_mm * 1e-3 * 2 * math.pi * fb / v_limit * 1e4
 
 
 # EU drain pipe (HT/KG, EN 1451 / EN 1401) sold in every DIY store, plus common flared port kits.

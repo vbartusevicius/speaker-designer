@@ -69,16 +69,6 @@ def lpad(z: float, atten_db: float) -> dict:
     return {"Rs": z * (1 - a), "Rp": z * a / (1 - a)}
 
 
-E12 = [1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2]
-
-
-def nearest_e12(v: float) -> float:
-    if v <= 0:
-        return v
-    dec = 10 ** math.floor(math.log10(v))
-    cands = [m * dec for m in E12] + [10 * dec]
-    return min(cands, key=lambda c: abs(math.log(c / v)))
-
 
 # ---- ladder network simulation ------------------------------------------------
 # A network is a list of elements applied from the amplifier towards the driver:
@@ -116,7 +106,7 @@ def ladder(network: list, zload: np.ndarray, f: np.ndarray) -> tuple[np.ndarray,
 # Standard values stocked by EU crossover-part shops (MKP film caps, air-core / cored coils, 10 W resistors).
 CAP_UF = [1.0, 1.5, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82, 100]
 COIL_MH = [0.10, 0.12, 0.15, 0.18, 0.22, 0.27, 0.33, 0.39, 0.47, 0.56, 0.68, 0.82, 1.0, 1.2, 1.5, 1.8, 2.2, 2.7,
-           3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10.0]
+           3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10.0, 12.0, 15.0, 18.0]
 RES_OHM = [0.47, 0.68, 1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10, 12, 15, 18, 22, 27, 33]
 
 
@@ -195,9 +185,15 @@ def _part0(ref, kind, value, position, role):
         use = nearest(COIL_MH, mh)
         if abs(use - mh) / mh > 0.03 and use < mh:  # can unwind a coil, not add turns
             use = min([c for c in COIL_MH if c >= mh] or [COIL_MH[-1]])
+        if use > mh * 1.03:
+            hint = " (unwind turns to fine-tune)"
+        elif use < mh * 0.97:
+            hint = " (too small: no bigger standard coil, put a second coil in series)"
+        else:
+            hint = ""
         cored = is_cored_inductor(role, mh)
         return {"ref": ref, "type": "inductor", "value": round(mh, 3), "unit": "mH", "position": position,
-                "build": f"{use:g} mH" + (" (unwind turns to fine-tune)" if abs(use - mh) / mh > 0.03 else ""), "use_value": use,
+                "build": f"{use:g} mH{hint}", "use_value": use,
                 "build_error_pct": round(abs(use - mh) / mh * 100, 1),
                 "spec": ("ferrite/iron-core, 1.0-1.4 mm wire, DCR <= 0.45 ohm" if cored else "air-core, 0.8-1.2 mm wire (low distortion)"),
                 "est_eur": round((6 + 1.6 * mh) if cored else (4 + 4.5 * mh), 2)}

@@ -43,6 +43,12 @@ def equivalent(drv, box_L: float | None, fb_hz: float | None = None) -> dict[str
     return e
 
 
+def wired_together(e: dict[str, Any], n: int, wiring: str) -> dict[str, Any]:
+    """The one circuit that loads the crossover like n identical drivers, each with its own share of the box."""
+    k = 1.0 / n if wiring == "parallel" else float(n)
+    return {name: v / k if name.startswith("C") else v * k for name, v in e.items()}
+
+
 def z_equivalent(e: dict[str, Any], f):
     w = 2 * math.pi * f
     y = 1 / e["Res"] + 1 / (1j * w * e["Lces"]) + 1j * w * e["Cmes"]
@@ -132,7 +138,9 @@ def run(r: dict, drivers: dict, f_check=None) -> dict:
         box_L = r["metrics"]["net_volume_L"] if role == "woofer" else (
             r["chamber"]["Vb_L"] if role == "mid" and r.get("chamber") else None)
         fb_hz = r["metrics"]["fb_hz"] if is_vented_w else None
-        e = equivalent(drv, box_L, fb_hz)
+        spec = r["design"]["drivers"][role]
+        n = int(spec.get("count") or 1) if role == "woofer" else 1
+        e = wired_together(equivalent(drv, box_L / n if box_L else None, fb_hz), n, spec.get("wiring", "parallel"))
 
         # 1. Exact ideal-ladder algebraic verification (ngspice vs internal solver)
         lines, out = netlist(net, e, role)

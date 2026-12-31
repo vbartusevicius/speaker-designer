@@ -12,6 +12,8 @@ from .utils import deep_merge
 
 DEFAULT_PRIORITIES = {"bass": 1.0, "output": 0.7, "accuracy": 1.0, "quality": 0.8, "value": 0.4}
 
+RANKING_FB_STEP_HZ = 2.0  # coarse is enough to rank: the short list is fully simulated afterwards
+
 
 def _clamp(x, lo=0.0, hi=1.0):
     return max(lo, min(hi, x))
@@ -67,7 +69,7 @@ def optimise(req: dict) -> dict:
                     key = (W.id, n, round(net, 0))
                     if key not in bass_cache:
                         s = sealed_metrics(W, net, n, fill=max(g.fill, 0.6))
-                        v = optimise_vented(W, net, n, fill=g.fill)
+                        v = optimise_vented(W, net, n, fill=g.fill, fb_step=RANKING_FB_STEP_HZ)
                         bass_cache[key] = (s, v)
                     s, v = bass_cache[key]
                     vented = box_pref == "vented" or (box_pref == "auto" and v["f3"] < s["f3"] - 5 and W.Qts < 0.5)

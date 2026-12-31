@@ -11,19 +11,10 @@ REBATE_CLEAR = 0.5  # rebate radius = flange radius + this
 GAP = MIN_WEB + 2 * REBATE_CLEAR  # flange to flange
 
 
-def _fits_circle(x, y, r, w, h, m=MARGIN):
-    return m + r <= x <= w - m - r and m + r <= y <= h - m - r
-
-
 def _in_open(x, y, r, g, m=MARGIN):
     """Flange (radius r) completely inside the cavity opening (the dashed line on the baffle)."""
     return (g.open_x + r + m - 0.01 <= x <= g.open_x + g.open_w - r - m + 0.01 and
             g.open_y + r + m - 0.01 <= y <= g.open_y + g.open_h - r - m + 0.01)
-
-
-def _in_opening(x, y, r, g):
-    return (g.open_x + r + 3 <= x <= g.open_x + g.open_w - r - 3 and
-            g.open_y + r + 3 <= y <= g.open_y + g.open_h - r - 3)
 
 
 def _min_x_clear(x_ref, y_ref, r_ref, y, r, gap=GAP):
@@ -32,7 +23,7 @@ def _min_x_clear(x_ref, y_ref, r_ref, y, r, gap=GAP):
     return x_ref - math.sqrt(need ** 2 - dy ** 2) if dy < need else x_ref + 1e9
 
 
-def auto_layout(g, woofer, n_woofer, mid, tweeter, style: str = "auto", side: str = "left",
+def auto_layout(g, woofer, n_woofer, mid, tweeter, style: str = "auto",
                 min_web: float = MIN_WEB) -> dict:
     """Positions for the LEFT speaker (tweeter towards the right/inner edge). Right is mirrored."""
     GAP = min_web + 2 * REBATE_CLEAR
@@ -99,18 +90,9 @@ def auto_layout(g, woofer, n_woofer, mid, tweeter, style: str = "auto", side: st
         issues = validate_layout(g, pos, woofer, mid, tweeter, None, min_web)
         hard = [i for i in issues if i["level"] == "error"]
         if not hard:
-            out = {"style": st, "positions": pos, "issues": issues}
-            return mirror(out, g.baffle_w) if side == "right" else out
+            return {"style": st, "positions": pos, "issues": issues}
         errors += [f"{st}: {i['msg']}" for i in hard]
     return {"style": None, "positions": None, "issues": [{"level": "error", "msg": e} for e in errors]}
-
-
-def mirror(layout: dict, W: float) -> dict:
-    def m(p):
-        return {**p, "x": W - p["x"]}
-    pos = layout["positions"]
-    new = {k: ([m(p) for p in v] if isinstance(v, list) else m(v)) for k, v in pos.items()}
-    return {**layout, "positions": new}
 
 
 def circles(pos, woofer, mid, tweeter, port=None):
@@ -159,7 +141,7 @@ def validate_layout(g, pos, woofer, mid, tweeter, port, min_web: float = MIN_WEB
     return issues
 
 
-def place_front_ports(g, pos, woofer, mid, tweeter, port: dict, n: int, side: str = "left", min_web: float = MIN_WEB) -> list:
+def place_front_ports(g, pos, woofer, mid, tweeter, port: dict, n: int, min_web: float = MIN_WEB) -> list:
     """Find free spots on the baffle for n front ports, preferring the outer-bottom region."""
     r = port["outer_d_mm"] / 2 + port.get("flange_mm", 0)
     rc = port["outer_d_mm"] / 2
@@ -173,8 +155,7 @@ def place_front_ports(g, pos, woofer, mid, tweeter, port: dict, n: int, side: st
         x = g.open_x + MARGIN + r
         while x <= g.open_x + g.open_w - MARGIN - r:
             if all(math.hypot(x - ox, y - oy) >= r + orr + GAP for ox, oy, orr in occupied):
-                outer = x if side == "left" else g.baffle_w - x
-                best.append((outer + 0.6 * y, x, y))
+                best.append((x + 0.6 * y, x, y))
             x += step
         y += step
     best.sort()
@@ -254,6 +235,8 @@ def check_layout(design: dict, port: dict | None = None) -> dict:
     T = drivers_db.get(d["drivers"]["tweeter"]["id"])
     g = geometry(d["cabinet"])
     pos = d["layout"]["positions"]
+    if not pos:
+        raise ValueError("layout.positions is missing: send the design that /api/simulate returned")
     chamber = chamber_for(g, pos, W, M, T)
     fp = port if port and port.get("location") == "front" and port.get("shape") == "round" else None
     issues = validate_layout(g, pos, W, M, T, fp, float(d["layout"].get("min_web_mm") or 10))

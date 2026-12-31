@@ -10,6 +10,7 @@ services:
     environment:
       CUSTOM_DRIVERS_PATH: /srv/userdata/custom_drivers.json
       MEASUREMENTS_PATH: /srv/userdata/measurements
+      READ_ONLY: ${READ_ONLY:-0}
     volumes:
       - ./userdata:/srv/userdata
     restart: unless-stopped
