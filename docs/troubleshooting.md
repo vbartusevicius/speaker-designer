@@ -13,7 +13,7 @@ Search this page for the words in your error message.
 
 | You see | Reason | Do this |
 |---|---|---|
-| `no matching manifest for linux/arm64` | The published image is for Intel/AMD only | Build it: `docker compose up -d --build`. Or add `--platform linux/amd64` to `docker run` (slower). |
+| `no matching manifest for linux/arm64` | Versions before `2026.12.31.2053` are for Intel/AMD only | Use a newer version: `docker pull valentas/speaker-designer:latest`. To run an old one, add `--platform linux/amd64` to `docker run` (slower). |
 | `port is already allocated` | Another program uses port 8000 | With `docker run`: use `-p 8080:8000`. With Compose: change `"8000:8000"` to `"8080:8000"` in `docker-compose.yml`. Then open `http://localhost:8080` |
 | `Cannot connect to the Docker daemon` | Docker is not running | Start Docker and try again |
 | The page does not open | The app is still starting, or it stopped | Wait 10 seconds. Then read the messages: in the same terminal after `docker run`, or with `docker compose logs` |

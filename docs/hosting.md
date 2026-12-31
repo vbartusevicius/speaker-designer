@@ -79,7 +79,7 @@ Everything the server saves is in `userdata`. In the container this is `/srv/use
 docker pull valentas/speaker-designer:latest
 ```
 
-Then start it again. To stay on one version, use a dated tag instead of `latest`, for example `2026.12.18.1619`. All versions are on [Docker Hub](https://hub.docker.com/r/valentas/speaker-designer/tags).
+Then start it again. To stay on one version, use a dated tag instead of `latest`, for example `2026.12.31.2053`. All versions are on [Docker Hub](https://hub.docker.com/r/valentas/speaker-designer/tags).
 
 **From source**
 

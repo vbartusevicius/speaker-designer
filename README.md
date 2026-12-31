@@ -42,13 +42,13 @@
 
 You need [Docker](https://docs.docker.com/get-docker/). Your own drivers and measurements are kept in the `userdata` folder.
 
-**Intel or AMD computer**
+**Quick start** (Intel, AMD and ARM computers, including Apple Silicon Macs)
 
 ```bash
 docker run --rm -p 8000:8000 -v "$PWD/userdata:/srv/userdata" valentas/speaker-designer:latest
 ```
 
-**Apple Silicon Mac, or to use the newest code:** build it from source.
+**To change the code, or to use the newest code:** build it from source.
 
 ```bash
 git clone https://github.com/vbartusevicius/speaker-designer.git
